@@ -1,4 +1,4 @@
-import type { Browser, Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { detectCaptcha } from "../safety/captcha.js";
 import { parseRobots, pathAllowed } from "../safety/robots.js";
 import { assertPublicScanUrl, fetchPublic } from "../safety/ssrf.js";
@@ -31,7 +31,6 @@ import {
   ROBOTS_CART_STOP_MESSAGE,
   ROBOTS_CHECKOUT_STOP_MESSAGE,
   SCAN_MAX_PAGES,
-  SCAN_MOBILE_RESERVE_MS,
   SCAN_NAV_TIMEOUT_MS,
   SCAN_ROBOTS_POLICY,
   SCAN_SLOW_PAGE_MS,
@@ -184,6 +183,8 @@ async function runViewport(
   robotsPolicy: typeof SCAN_ROBOTS_POLICY,
   light: boolean,
   notes: string[],
+  signal: AbortSignal,
+  contexts: BrowserContext[],
   stepLimit?: ScanStepId[],
 ): Promise<ScanViewportResult> {
   const size = viewport === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
@@ -191,6 +192,7 @@ async function runViewport(
     viewport: size,
     userAgent: SCAN_USER_AGENT,
   });
+  contexts.push(context);
   const abortLog = new AbortLog();
   await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog);
   const page = await context.newPage();
@@ -225,7 +227,7 @@ async function runViewport(
       });
       return;
     }
-    if (Date.now() > deadline) {
+    if (signal.aborted || Date.now() > deadline) {
       halted = true;
       const error = inconclusiveMessage("Scan ran out of time before this step.");
       steps.push({
@@ -252,12 +254,28 @@ async function runViewport(
       if (captcha) {
         throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
       }
-      await Promise.race([
-        action(),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(inconclusiveMessage(`Step timed out after ${timeoutMs} ms.`))), timeoutMs),
-        ),
-      ]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          action(),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(inconclusiveMessage(`Step timed out after ${timeoutMs} ms.`))), timeoutMs);
+          }),
+          new Promise((_, reject) => {
+            if (signal.aborted) {
+              reject(new Error(inconclusiveMessage("Scan ran out of time before this step.")));
+              return;
+            }
+            signal.addEventListener(
+              "abort",
+              () => reject(new Error(inconclusiveMessage("Scan ran out of time before this step."))),
+              { once: true },
+            );
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       await assertPageUrlSafe(page, allowLoopback);
       const captchaAfter = await detectCaptcha(page);
       if (captchaAfter) {
@@ -393,7 +411,7 @@ async function runViewport(
     if (submitted) throw new Error("The scan stopped because a confirmation page appeared unexpectedly.");
   });
 
-  await context.close();
+  await context.close().catch(() => undefined);
 
   return {
     viewport,
@@ -403,6 +421,19 @@ async function runViewport(
     steps,
     issues,
     checkoutReached,
+  };
+}
+
+function unfinishedViewport(viewport: ScanViewport, reason: string): ScanViewportResult {
+  const size = viewport === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+  return {
+    viewport,
+    width: size.width,
+    height: size.height,
+    status: "inconclusive",
+    steps: [],
+    issues: [inconclusiveIssue(reason, "open_store", viewport)],
+    checkoutReached: false,
   };
 }
 
@@ -427,67 +458,63 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   const deadline = started + budget;
   const viewports = options.viewports ?? ["desktop", "mobile"];
   const robotsCache = new Map<string, RobotsRules>();
-  const pagesVisited = { count: 0 };
   const platformRef = { value: "generic" as ScanPlatform };
-  const browser = await launchScanBrowser();
-  const results: ScanViewportResult[] = [];
-  let mobileRan = false;
-  let mobileSkipReason: string | undefined;
-  const wantsMobile = viewports.includes("mobile");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
+  const contexts: BrowserContext[] = [];
+  controller.signal.addEventListener("abort", () => {
+    for (const context of contexts) void context.close().catch(() => undefined);
+  });
+  let pagesVisited = 0;
+  let results: ScanViewportResult[] = [];
   try {
-    for (const viewport of viewports) {
-      const remaining = deadline - Date.now();
-      const viewportDeadline =
-        viewport === "desktop" && wantsMobile ? Math.min(deadline, deadline - SCAN_MOBILE_RESERVE_MS) : deadline;
-      const mobileLimit: ScanStepId[] | undefined =
-        viewport === "mobile" && remaining < 20_000
-          ? ["open_store", "find_product", "select_variant", "add_to_cart"]
-          : undefined;
-      if (viewport === "mobile" && remaining < 3_000) {
-        mobileSkipReason = "Mobile was skipped for time.";
-        notes.push(mobileSkipReason);
-        results.push({
-          viewport: "mobile",
-          width: 390,
-          height: 844,
-          status: "inconclusive",
-          steps: [],
-          issues: [],
-          checkoutReached: false,
-          skipped: true,
-          skipReason: mobileSkipReason,
-        });
-        break;
-      }
-      if (viewport === "mobile" && mobileLimit) {
-        notes.push("Mobile covered the homepage, product page, and add-to-cart with the time left.");
-      }
-      results.push(
-        await runViewport(
-          browser,
-          target,
-          viewport,
-          allowLoopback,
-          viewportDeadline,
-          robotsCache,
-          pagesVisited,
-          platformRef,
-          robotsPolicy,
-          viewport === "mobile",
-          notes,
-          mobileLimit,
-        ),
-      );
-      if (viewport === "mobile") mobileRan = true;
-    }
+    const browser = await Promise.race([
+      launchScanBrowser(),
+      new Promise<never>((_, reject) => {
+        const fail = () => reject(new Error("Scan ran out of time before the browser started."));
+        if (controller.signal.aborted) fail();
+        else controller.signal.addEventListener("abort", fail, { once: true });
+      }),
+    ]);
+    const viewportPages = viewports.map(() => ({ count: 0 }));
+    results = await Promise.all(
+      viewports.map(async (viewport, index) => {
+        try {
+          return await runViewport(
+            browser,
+            target,
+            viewport,
+            allowLoopback,
+            deadline,
+            robotsCache,
+            viewportPages[index]!,
+            platformRef,
+            robotsPolicy,
+            viewport === "mobile",
+            notes,
+            controller.signal,
+            contexts,
+          );
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "The viewport scan did not finish.";
+          return unfinishedViewport(viewport, inconclusiveMessage(reason));
+        }
+      }),
+    );
+    pagesVisited = viewportPages.reduce((sum, item) => sum + item.count, 0);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "The scan did not finish.";
+    notes.push(inconclusiveMessage(reason));
+    results = viewports.map((viewport) => unfinishedViewport(viewport, inconclusiveMessage(reason)));
   } finally {
+    clearTimeout(timer);
+    await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
     if (!isServerlessRuntime()) await closeScanBrowser();
   }
 
-  if (viewports.includes("mobile") && !mobileRan && !mobileSkipReason) {
-    mobileSkipReason = "Mobile was skipped for time.";
-    notes.push(mobileSkipReason);
-  }
+  const mobileRan = results.some((result) => result.viewport === "mobile" && !result.skipped && result.steps.length > 0);
+  const mobileSkipReason = viewports.includes("mobile") && !mobileRan ? "Mobile did not finish before the scan deadline." : undefined;
+  if (mobileSkipReason) notes.push(mobileSkipReason);
 
   const rawIssues = results.flatMap((r) => r.issues);
   for (const result of results) result.issues = dedupeIssues(result.issues);
@@ -497,7 +524,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   const failed = results.some((r) => r.status === "failed" || r.status === "partial");
   const stopped = results.some((r) => r.status === "stopped");
   const inconclusive = results.some((r) => r.status === "inconclusive" && !r.skipped);
-  const timedOut = Date.now() > deadline;
+  const timedOut = controller.signal.aborted || Date.now() > deadline;
   if (timedOut) notes.push("The scan returned a partial report because the time budget was reached.");
   if (stopped) notes.push(ROBOTS_CART_STOP_MESSAGE);
 
@@ -519,7 +546,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
     status,
     checkoutReached,
     stoppedBeforeCheckoutSubmit: true,
-    pagesVisited: pagesVisited.count,
+    pagesVisited,
     durationMs: Date.now() - started,
     viewports: results,
     issues,

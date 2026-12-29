@@ -65,6 +65,57 @@ test("stops on a fixture CAPTCHA page", async () => {
   expect(report.issues.some((issue) => /bot protection/i.test(issue.message))).toBe(true);
 });
 
+test("runs desktop and mobile viewports in parallel", async () => {
+  const report = await runQuickScan({
+    url: BASE,
+    allowLoopback: true,
+    viewports: ["desktop", "mobile"],
+  });
+
+  expect(report.viewports).toHaveLength(2);
+  const desktop = report.viewports.find((item) => item.viewport === "desktop");
+  const mobile = report.viewports.find((item) => item.viewport === "mobile");
+  expect(desktop?.steps.find((step) => step.id === "open_store")?.status).toBe("passed");
+  expect(mobile?.steps.find((step) => step.id === "open_store")?.status).toBe("passed");
+  expect(mobile?.skipped).toBeFalsy();
+  const desktopMs = (desktop?.steps ?? []).reduce((sum, step) => sum + step.durationMs, 0);
+  const mobileMs = (mobile?.steps ?? []).reduce((sum, step) => sum + step.durationMs, 0);
+  expect(report.durationMs).toBeLessThan(desktopMs + mobileMs);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("returns a partial report before a short deadline on a slow fixture", async () => {
+  const started = Date.now();
+  const report = await runQuickScan({
+    url: `${BASE}?delay=7000`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+    totalBudgetMs: 4000,
+  });
+  const elapsed = Date.now() - started;
+
+  expect(elapsed).toBeLessThan(15_000);
+  expect(report.durationMs).toBeLessThan(15_000);
+  expect(report.checkoutReached).toBe(false);
+  expect(["partial", "inconclusive"]).toContain(report.status);
+  expect(report.notes.some((note) => /partial report|time budget|ran out of time/i.test(note))).toBe(true);
+  expect(report.viewports[0]?.steps.some((step) => step.status === "inconclusive" || /ran out of time/i.test(step.error ?? ""))).toBe(
+    true,
+  );
+});
+
+test("selects a size before a disabled add-to-bag button", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=size_required`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
 test("stops at the cart with an informational robots outcome after checking earlier steps", async () => {
   const fixture = await startFixtureServer(4176, "User-agent: *\nDisallow: /cart\nDisallow: /checkout\n");
   try {

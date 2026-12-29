@@ -24,16 +24,51 @@ async function cartCount(page: Page): Promise<number | undefined> {
   return match ? Number(match[1]) : undefined;
 }
 
+async function addToCartEnabled(page: Page): Promise<boolean> {
+  const button = await findAddToCartControl(page, "generic", 400);
+  if (!button) return false;
+  return !(await button.isDisabled().catch(() => true));
+}
+
+async function pickSizeOption(page: Page): Promise<boolean> {
+  const picked = await page
+    .evaluate(() => {
+      const soldOut = /sold out|unavailable|out of stock|disabled/i;
+      const sizeName = /^(xxs|xs|s|m|l|xl|xxl|xxxl|\d{1,2}(\.\d)?)$/i;
+      const nodes = Array.from(
+        document.querySelectorAll(
+          "button, [role='radio'], [role='option'], label, input[type='radio'], [data-option], [data-testid*='size' i], [data-test*='size' i]",
+        ),
+      );
+      for (const node of nodes) {
+        const el = node as HTMLElement;
+        const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""} ${el.getAttribute("value") ?? ""}`.trim();
+        const inSizeGroup = Boolean(el.closest("fieldset, [data-option*='size' i], [aria-label*='size' i], [class*='size' i]"));
+        if (!inSizeGroup && !sizeName.test(text.split(/\s+/)[0] ?? "")) continue;
+        if (soldOut.test(text) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
+        if (el.offsetParent === null && el.tagName !== "INPUT") continue;
+        el.click();
+        return true;
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (picked) await new Promise((resolve) => setTimeout(resolve, 250));
+  return picked;
+}
+
 export async function selectVariant(page: Page, platform: ScanPlatform): Promise<void> {
   if (platform === "fixture") {
     const select = page.getByTestId("variant-select");
     if (await select.isVisible().catch(() => false)) {
       await select.selectOption("sand");
+      return;
     }
+    await pickSizeOption(page);
     return;
   }
   const current = new URL(page.url());
-  if (platform === "shopify" && current.searchParams.get("variant")) return;
+  if (platform === "shopify" && current.searchParams.get("variant") && (await addToCartEnabled(page))) return;
   const select = await firstVisible(page, [
     "select[name='id']",
     "variant-selects select",
@@ -41,36 +76,67 @@ export async function selectVariant(page: Page, platform: ScanPlatform): Promise
     "select[name^='attribute_']",
     "form select",
     "select[name*='variant' i]",
+    "select[name*='size' i]",
   ]);
-  if (!select) return;
-  const tag = await select.evaluate((el) => el.tagName.toLowerCase());
-  if (tag === "select") {
-    const values = await select.locator("option").evaluateAll((opts) =>
-      opts
-        .filter((o) => !(o as HTMLOptionElement).disabled)
-        .map((o) => (o as HTMLOptionElement).value)
-        .filter((v) => v && v !== ""),
-    );
-    if (values[0]) await select.selectOption(values[0]);
-    return;
+  if (select) {
+    const tag = await select.evaluate((el) => el.tagName.toLowerCase());
+    if (tag === "select") {
+      const values = await select.locator("option").evaluateAll((opts) =>
+        opts
+          .filter((o) => !(o as HTMLOptionElement).disabled)
+          .map((o) => (o as HTMLOptionElement).value)
+          .filter((v) => v && v !== ""),
+      );
+      if (values[0]) await select.selectOption(values[0]);
+    } else {
+      await select.check().catch(() => undefined);
+    }
   }
-  await select.check().catch(() => undefined);
+  if (!(await addToCartEnabled(page))) await pickSizeOption(page);
+}
+
+const ADD_TO_CART_SELECTORS = [
+  "button[name='add']",
+  "[name='add']",
+  "form[action*='/cart/add'] button[type='submit']",
+  "form[action*='/cart/add'] [type='submit']",
+  "form[action*='/cart/add'] button",
+  "button.single_add_to_cart_button",
+  "[data-testid='add-to-cart']",
+  "[data-testid*='add-to-cart' i]",
+  "[data-testid*='addtocart' i]",
+  "[data-testid*='add-to-bag' i]",
+  "[data-test*='add-to-cart' i]",
+  "[data-test*='add-to-bag' i]",
+  "[aria-label*='Add to cart' i]",
+  "[aria-label*='Add to bag' i]",
+  "[aria-label*='Add to basket' i]",
+  "button:has-text('Add to cart')",
+  "button:has-text('Add to bag')",
+  "button:has-text('Add to basket')",
+  "[role='button']:has-text('Add to cart')",
+  "[role='button']:has-text('Add to bag')",
+  "input[value*='Add to cart' i]",
+  "input[value*='Add to bag' i]",
+];
+
+async function findAddToCartControl(page: Page, platform: ScanPlatform, timeoutMs = 2500) {
+  const selectors = platform === "fixture" ? ["[data-testid='add-to-cart']", ...ADD_TO_CART_SELECTORS] : ADD_TO_CART_SELECTORS;
+  const found = await firstVisible(page, selectors, timeoutMs);
+  if (found) return found;
+  const named = page.getByRole("button", { name: /add to (cart|bag|basket)/i }).first();
+  if (await named.isVisible().catch(() => false)) return named;
+  const buyNow = page.getByRole("button", { name: /buy now|buy it now/i }).first();
+  if (await buyNow.isVisible().catch(() => false)) return buyNow;
+  return undefined;
 }
 
 export async function clickAddToCart(page: Page, platform: ScanPlatform): Promise<void> {
-  const selectors =
-    platform === "fixture"
-      ? ["[data-testid='add-to-cart']"]
-      : [
-          "button[name='add']",
-          "button.single_add_to_cart_button",
-          "[data-testid='add-to-cart']",
-          "button:has-text('Add to cart')",
-          "button:has-text('Add to bag')",
-          "button:has-text('Add to basket')",
-          "input[value*='Add to cart' i]",
-        ];
-  const button = await firstVisible(page, selectors, 2500);
+  let button = await findAddToCartControl(page, platform, 2500);
+  if (button && (await button.isDisabled().catch(() => false))) {
+    await pickSizeOption(page);
+    button = await findAddToCartControl(page, platform, 1500);
+  }
   if (!button) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
   const disabled = await button.isDisabled().catch(() => false);
   if (disabled) throw new Error("Add to cart is disabled on the product page.");
@@ -103,9 +169,14 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
 }
 
 export async function shopifyUiAddToCartReady(page: Page): Promise<boolean> {
-  const button = await firstVisible(page, ["button[name='add']", "button:has-text('Add to cart')", "[data-testid='add-to-cart']"], 1500);
+  const button = await findAddToCartControl(page, "shopify", 1500);
   if (!button) return false;
-  return !(await button.isDisabled().catch(() => true));
+  if (await button.isDisabled().catch(() => true)) {
+    await pickSizeOption(page);
+    const again = await findAddToCartControl(page, "shopify", 1000);
+    return Boolean(again) && !(await again!.isDisabled().catch(() => true));
+  }
+  return true;
 }
 
 function withSearch(path: string, page: Page): string {

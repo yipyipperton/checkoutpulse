@@ -2,6 +2,7 @@ import type { Page } from "playwright-core";
 import { hostIsSafeForScan } from "../safety/ssrf.js";
 import { isAccountOrAuthLink, type AbortLog } from "./abort-log.js";
 import { isBenignThirdPartyNoise, partitionNetworkEvidence } from "./classify.js";
+import { collectMixedContent, mixedContentFromConsole, type MixedContentCandidate } from "./mixed-content.js";
 import type { ScanIssue, ScanStepId, ScanViewport } from "./types.js";
 
 let issueSeq = 0;
@@ -51,17 +52,20 @@ export async function inspectVisitedPage(
     );
   }
 
-  const mixed = await page
+  const mixedCandidates = await page
     .evaluate(() => {
-      if (location.protocol !== "https:") return [] as string[];
-      const urls: string[] = [];
-      for (const el of Array.from(document.querySelectorAll("[src],[href]"))) {
-        const value = (el as HTMLImageElement).src || (el as HTMLAnchorElement).href;
-        if (value?.startsWith("http://")) urls.push(value);
-      }
-      return urls.slice(0, 8);
+      if (location.protocol !== "https:") return [] as MixedContentCandidate[];
+      return Array.from(document.querySelectorAll("script,img,iframe,source,video,audio,embed,object,track,link,input"))
+        .map((el) => ({
+          tagName: el.tagName,
+          rel: (el as HTMLLinkElement).rel,
+          src: (el as HTMLImageElement).src || (el as HTMLScriptElement).src || undefined,
+          href: (el as HTMLLinkElement).href || undefined,
+        }))
+        .slice(0, 40);
     })
-    .catch(() => [] as string[]);
+    .catch(() => [] as MixedContentCandidate[]);
+  const mixed = collectMixedContent(page.url(), mixedCandidates);
   if (mixed.length > 0) {
     issues.push(
       issue({
@@ -135,9 +139,27 @@ export function networkIssues(
 ): ScanIssue[] {
   const issues: ScanIssue[] = [];
   const clean = (entries: string[]) => entries.filter((entry) => !abortLog?.matchesText(entry));
-  const consoleSplit = partitionNetworkEvidence(clean(consoleErrors), storeHost);
+  const mixedConsole = clean(consoleErrors).map(mixedContentFromConsole).filter((value): value is string => Boolean(value));
+  const consoleSplit = partitionNetworkEvidence(
+    clean(consoleErrors).filter((entry) => !mixedContentFromConsole(entry)),
+    storeHost,
+  );
   const httpSplit = partitionNetworkEvidence(clean(httpErrors), storeHost);
   const failedSplit = partitionNetworkEvidence(clean(failedRequests), storeHost);
+  if (mixedConsole.length > 0) {
+    issues.push(
+      issue({
+        check: "mixed_content",
+        severity: "warning",
+        stepId,
+        viewport,
+        message: "This HTTPS page loaded or blocked an insecure subresource.",
+        probableCause: "Mixed content can be blocked by the browser and leave buttons or media unloaded.",
+        suggestedFix: ["Serve images, scripts, and styles over HTTPS.", "Update hard-coded http:// asset URLs."],
+        evidence: mixedConsole.slice(0, 3),
+      }),
+    );
+  }
   if (consoleSplit.firstParty.length > 0) {
     issues.push(
       issue({

@@ -149,16 +149,24 @@ if (form && urlInput && button) {
     }
 
     button.disabled = true;
-    if (statusEl) statusEl.textContent = "Scanning. This can take up to a minute.";
+    if (statusEl) statusEl.textContent = "Scanning. This can take up to about 90 seconds.";
     startProgress();
 
     try {
-      const response = await fetch("/api/scan", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      const data = await response.json().catch(() => ({}));
+      let response;
+      let data = {};
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        response = await fetch("/api/scan", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        data = await response.json().catch(() => ({}));
+        const busy = response.status === 429 && /busy/i.test(data.error || "");
+        if (!busy || attempt === 2) break;
+        if (statusEl) statusEl.textContent = "Busy, retrying…";
+        await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
+      }
       if (!response.ok) {
         throw new Error(data.error || "The scan could not finish.");
       }

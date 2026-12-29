@@ -141,6 +141,10 @@ export async function handleFixture(
   const url = new URL(req.url ?? "/", `http://${host}`);
   const modes = modesFromRequest(url);
   const method = req.method ?? "GET";
+  const delayMs = Math.min(20_000, Math.max(0, Number(url.searchParams.get("delay") ?? "0") || 0));
+  if (delayMs > 0 && method === "GET" && !url.pathname.startsWith("/api/") && url.pathname !== "/health" && url.pathname !== "/robots.txt") {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
 
   if (url.pathname === "/health") {
     json(res, 200, { ok: true }, sid);

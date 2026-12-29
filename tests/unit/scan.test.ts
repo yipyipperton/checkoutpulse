@@ -4,7 +4,8 @@ import { AbortLog, isAccountOrAuthLink, isFailedToLoadResource } from "../../src
 import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence } from "../../src/scan/classify.js";
 import { platformFromSignals } from "../../src/scan/detect.js";
 import { dedupeIssues, networkIssues } from "../../src/scan/inspect.js";
-import { createLaunchGate } from "../../src/scan/launch.js";
+import { acquireScanSlot, createLaunchGate, releaseScanSlot, resetScanSlots, tryAcquireScanSlot } from "../../src/scan/launch.js";
+import { collectMixedContent, mixedContentFromConsole } from "../../src/scan/mixed-content.js";
 import { pickShopifyProduct, pickWooProduct } from "../../src/scan/products.js";
 import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
 import { overallScanStatus, shapeScanReport } from "../../src/scan/runner.js";
@@ -192,6 +193,41 @@ describe("report shaping", () => {
     expect(report.stoppedBeforeCheckoutSubmit).toBe(true);
     expect(report.issues[0]?.probableCause).toMatch(/uncertain/i);
     expect(report.issues[0]?.suggestedFix.length).toBeGreaterThan(0);
+  });
+});
+
+describe("mixed content classification", () => {
+  it("flags insecure subresources and ignores plain http links", () => {
+    const page = "https://www.allbirds.com/";
+    expect(
+      collectMixedContent(page, [
+        { tagName: "A", href: "http://pinterest.com/weareallbirds" },
+        { tagName: "IMG", src: "http://cdn.example/pixel.gif" },
+        { tagName: "SCRIPT", src: "https://www.allbirds.com/app.js" },
+      ]),
+    ).toEqual(["http://cdn.example/pixel.gif"]);
+    expect(mixedContentFromConsole("Mixed Content: The page requested an insecure image http://cdn.example/pixel.gif")).toBe(
+      "http://cdn.example/pixel.gif",
+    );
+  });
+});
+
+describe("scan slot queue", () => {
+  it("allows two scans, waits for a slot, then returns busy", async () => {
+    resetScanSlots();
+    expect(tryAcquireScanSlot()).toBe(true);
+    expect(tryAcquireScanSlot()).toBe(true);
+    expect(tryAcquireScanSlot()).toBe(false);
+
+    const waiting = acquireScanSlot(400);
+    setTimeout(() => releaseScanSlot(), 120);
+    await expect(waiting).resolves.toBe(true);
+
+    const timedOut = acquireScanSlot(250);
+    await expect(timedOut).resolves.toBe(false);
+    releaseScanSlot();
+    releaseScanSlot();
+    resetScanSlots();
   });
 });
 

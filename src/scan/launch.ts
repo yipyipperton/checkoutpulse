@@ -1,4 +1,7 @@
 import { chromium as playwrightChromium, type Browser } from "playwright-core";
+import { MAX_CONCURRENT_SCANS, SCAN_SLOT_WAIT_MS } from "./ua.js";
+
+export { MAX_CONCURRENT_SCANS, SCAN_SLOT_WAIT_MS };
 
 export interface LaunchGate {
   getBrowser: () => Promise<Browser>;
@@ -107,7 +110,6 @@ export async function closeScanBrowser(): Promise<void> {
 }
 
 let activeScans = 0;
-export const MAX_CONCURRENT_SCANS = 1;
 
 export function tryAcquireScanSlot(): boolean {
   if (activeScans >= MAX_CONCURRENT_SCANS) return false;
@@ -115,8 +117,22 @@ export function tryAcquireScanSlot(): boolean {
   return true;
 }
 
+export async function acquireScanSlot(waitMs = SCAN_SLOT_WAIT_MS): Promise<boolean> {
+  if (tryAcquireScanSlot()) return true;
+  const deadline = Date.now() + Math.max(0, waitMs);
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (tryAcquireScanSlot()) return true;
+  }
+  return false;
+}
+
 export function releaseScanSlot(): void {
   activeScans = Math.max(0, activeScans - 1);
+}
+
+export function resetScanSlots(): void {
+  activeScans = 0;
 }
 
 export function activeScanCount(): number {

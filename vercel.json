@@ -5,7 +5,7 @@
   "cleanUrls": true,
   "functions": {
     "api/scan.ts": {
-      "maxDuration": 60,
+      "maxDuration": 120,
       "includeFiles": "node_modules/@sparticuz/chromium/**"
     }
   }

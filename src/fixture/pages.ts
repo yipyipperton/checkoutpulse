@@ -42,6 +42,23 @@ export function homePage(): string {
 
 export function productPage(failQuery: string): string {
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
+  const sizeRequired = /\bsize_required\b/.test(failQuery);
+  const variantFields = sizeRequired
+    ? `<fieldset class="size-options" aria-label="Size">
+            <legend>Size</legend>
+            <button type="button" data-testid="size-s" data-size="s">S</button>
+            <button type="button" data-testid="size-m" data-size="m">M</button>
+            <button type="button" data-testid="size-l" data-size="l" disabled>L</button>
+          </fieldset>
+          <input type="hidden" id="variant" name="variant" value="" />`
+    : `<div class="field">
+            <label for="variant">Finish</label>
+            <select id="variant" name="variant" data-testid="variant-select">
+              <option value="">Select a finish</option>
+              <option value="sand">Sand</option>
+              <option value="ink">Ink</option>
+            </select>
+          </div>`;
   return layout(
     "Aurora Mug",
     `<section class="hero">
@@ -52,19 +69,12 @@ export function productPage(failQuery: string): string {
         <p class="price" data-testid="product-price">$28.00</p>
         <p class="lede">A 12 oz stoneware mug with a satin glaze. Choose a finish, then add it to your cart.</p>
         <form id="product-form" data-testid="product-form">
-          <div class="field">
-            <label for="variant">Finish</label>
-            <select id="variant" name="variant" data-testid="variant-select">
-              <option value="">Select a finish</option>
-              <option value="sand">Sand</option>
-              <option value="ink">Ink</option>
-            </select>
-          </div>
+          ${variantFields}
           <div class="field">
             <label for="qty">Quantity</label>
             <input id="qty" name="qty" type="number" min="1" value="1" />
           </div>
-          <button type="submit" data-testid="add-to-cart" id="add-to-cart">Add to cart</button>
+          <button type="submit" data-testid="add-to-cart" id="add-to-cart"${sizeRequired ? " disabled" : ""}>Add to bag</button>
           <p id="product-status" class="muted" role="status"></p>
         </form>
       </div>
@@ -72,6 +82,13 @@ export function productPage(failQuery: string): string {
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
+      document.querySelectorAll('[data-size]').forEach((button) => {
+        button.addEventListener('click', () => {
+          if (button.disabled) return;
+          document.getElementById('variant').value = button.getAttribute('data-size') || 's';
+          document.getElementById('add-to-cart').disabled = false;
+        });
+      });
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const status = document.getElementById('product-status');
