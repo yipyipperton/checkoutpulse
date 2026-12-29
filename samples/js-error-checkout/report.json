@@ -1,0 +1,339 @@
+{
+  "tool": "CheckoutPulse",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-29T16:29:07.265Z",
+  "targetUrl": "http://127.0.0.1:4173/products/aurora-mug?fail=js_error_checkout",
+  "adapter": "fixture",
+  "authorized": true,
+  "status": "failed",
+  "summary": {
+    "stepsPassed": 5,
+    "stepsFailed": 1,
+    "stepsSkipped": 4,
+    "findings": 2,
+    "errors": 2,
+    "warnings": 0
+  },
+  "viewports": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1280,
+        "height": 800
+      },
+      "status": "failed",
+      "startedAt": "2026-12-29T16:29:00.086Z",
+      "endedAt": "2026-12-29T16:29:07.171Z",
+      "durationMs": 7085,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:00.719Z",
+          "endedAt": "2026-12-29T16:29:01.736Z",
+          "durationMs": 1017,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=js_error_checkout",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:02.027Z",
+          "endedAt": "2026-12-29T16:29:02.733Z",
+          "durationMs": 706,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=js_error_checkout",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:03.063Z",
+          "endedAt": "2026-12-29T16:29:03.902Z",
+          "durationMs": 839,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=js_error_checkout",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:04.077Z",
+          "endedAt": "2026-12-29T16:29:04.520Z",
+          "durationMs": 443,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=js_error_checkout",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:04.644Z",
+          "endedAt": "2026-12-29T16:29:05.569Z",
+          "durationMs": 925,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=js_error_checkout",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "failed",
+          "startedAt": "2026-12-29T16:29:05.789Z",
+          "endedAt": "2026-12-29T16:29:06.637Z",
+          "durationMs": 848,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "error": "1 JavaScript error(s) appeared during start_checkout.",
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-start_checkout.png",
+            "consoleErrors": [
+              {
+                "type": "pageerror",
+                "text": "Fixture checkout crashed while rendering payment form"
+              }
+            ],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=js_error_checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [
+            {
+              "id": "f1",
+              "check": "js_error",
+              "severity": "error",
+              "stepId": "start_checkout",
+              "viewport": "desktop",
+              "message": "1 JavaScript error(s) appeared during start_checkout.",
+              "probableCause": "The page threw a JavaScript exception during this step. Checkout scripts may have stopped before totals or payment could finish.",
+              "nextSteps": [
+                "Open the screenshot and browser console excerpt for this step.",
+                "Reproduce the same path in a normal browser with DevTools open.",
+                "Check recent theme, app, or checkout customizations deployed around the failure time."
+              ],
+              "evidence": [
+                "Fixture checkout crashed while rendering payment form"
+              ]
+            },
+            {
+              "id": "f2",
+              "check": "step_failure",
+              "severity": "error",
+              "stepId": "start_checkout",
+              "viewport": "desktop",
+              "message": "1 JavaScript error(s) appeared during start_checkout.",
+              "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+              "nextSteps": [
+                "Read the step error and screenshot.",
+                "Re-run with --headed to watch the same path."
+              ],
+              "evidence": [
+                "URL: http://127.0.0.1:4173/checkout?fail=js_error_checkout",
+                "1 JavaScript error(s) appeared during start_checkout.",
+                "Console: Fixture checkout crashed while rendering payment form"
+              ]
+            }
+          ],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:06.799Z",
+          "endedAt": "2026-12-29T16:29:06.799Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:06.799Z",
+          "endedAt": "2026-12-29T16:29:06.799Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:06.799Z",
+          "endedAt": "2026-12-29T16:29:06.799Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:06.799Z",
+          "endedAt": "2026-12-29T16:29:06.799Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "id": "f1",
+          "check": "js_error",
+          "severity": "error",
+          "stepId": "start_checkout",
+          "viewport": "desktop",
+          "message": "1 JavaScript error(s) appeared during start_checkout.",
+          "probableCause": "The page threw a JavaScript exception during this step. Checkout scripts may have stopped before totals or payment could finish.",
+          "nextSteps": [
+            "Open the screenshot and browser console excerpt for this step.",
+            "Reproduce the same path in a normal browser with DevTools open.",
+            "Check recent theme, app, or checkout customizations deployed around the failure time."
+          ],
+          "evidence": [
+            "Fixture checkout crashed while rendering payment form"
+          ]
+        },
+        {
+          "id": "f2",
+          "check": "step_failure",
+          "severity": "error",
+          "stepId": "start_checkout",
+          "viewport": "desktop",
+          "message": "1 JavaScript error(s) appeared during start_checkout.",
+          "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+          "nextSteps": [
+            "Read the step error and screenshot.",
+            "Re-run with --headed to watch the same path."
+          ],
+          "evidence": [
+            "URL: http://127.0.0.1:4173/checkout?fail=js_error_checkout",
+            "1 JavaScript error(s) appeared during start_checkout.",
+            "Console: Fixture checkout crashed while rendering payment form"
+          ]
+        }
+      ],
+      "traceRel": "traces/desktop.zip",
+      "cartTotalCents": 2520,
+      "couponApplied": true
+    }
+  ],
+  "safety": {
+    "robotsRespected": true,
+    "robotsNotes": [
+      "Local fixture target: robots.txt is recorded but loopback audits are allowed.",
+      "Adapter for desktop: fixture"
+    ],
+    "paymentPolicy": "Only well-known test card numbers are submitted. Real cards are refused.",
+    "captchaPolicy": "CAPTCHA and bot-protection challenges stop the audit. No bypass is attempted."
+  },
+  "limitations": [
+    "Shopify and WooCommerce adapters are implemented from public storefront patterns and were not run against live merchant stores in this repository's verification.",
+    "The generic adapter uses heuristics and may miss custom checkout UIs.",
+    "Tax and shipping checks depend on amounts being visible in the page.",
+    "The Playwright runner cannot execute on Vercel serverless; use the CLI or Docker image."
+  ]
+}

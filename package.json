@@ -1,0 +1,42 @@
+{
+  "name": "checkoutpulse",
+  "version": "0.1.0",
+  "description": "Open-source checkout stress-tester: a headless browser shops a store like a customer and reports exactly where checkout broke.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "checkoutpulse": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "fixture-store",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs && node scripts/build-site.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run && playwright test",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "fixture": "node dist/fixture/server.js",
+    "audit": "node dist/cli/index.js audit",
+    "ui": "node dist/cli/index.js ui",
+    "samples": "node scripts/seed-samples.mjs",
+    "screenshots": "node scripts/capture-screenshots.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.66.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.10.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,325 @@
+{
+  "tool": "CheckoutPulse",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-29T16:29:58.950Z",
+  "targetUrl": "http://127.0.0.1:4173/products/aurora-mug?fail=coupon_silent_fail",
+  "adapter": "fixture",
+  "authorized": true,
+  "status": "failed",
+  "summary": {
+    "stepsPassed": 4,
+    "stepsFailed": 1,
+    "stepsSkipped": 5,
+    "findings": 2,
+    "errors": 2,
+    "warnings": 0
+  },
+  "viewports": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1280,
+        "height": 800
+      },
+      "status": "failed",
+      "startedAt": "2026-12-29T16:29:50.867Z",
+      "endedAt": "2026-12-29T16:29:58.861Z",
+      "durationMs": 7994,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:51.581Z",
+          "endedAt": "2026-12-29T16:29:53.267Z",
+          "durationMs": 1686,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=coupon_silent_fail",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:53.644Z",
+          "endedAt": "2026-12-29T16:29:54.503Z",
+          "durationMs": 859,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=coupon_silent_fail",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:54.830Z",
+          "endedAt": "2026-12-29T16:29:55.993Z",
+          "durationMs": 1163,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=coupon_silent_fail",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:29:56.314Z",
+          "endedAt": "2026-12-29T16:29:57.186Z",
+          "durationMs": 872,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=coupon_silent_fail",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "failed",
+          "startedAt": "2026-12-29T16:29:57.542Z",
+          "endedAt": "2026-12-29T16:29:58.483Z",
+          "durationMs": 941,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "error": "Coupon was submitted, but the cart total did not decrease.",
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=coupon_silent_fail",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [
+            {
+              "id": "f1",
+              "check": "coupon_not_applied",
+              "severity": "error",
+              "stepId": "apply_coupon",
+              "viewport": "desktop",
+              "message": "The coupon did not change the cart discount or total.",
+              "probableCause": "A coupon was submitted, but the cart or checkout totals did not show a discount. The code may be invalid, or the UI may have reported success without changing the price.",
+              "nextSteps": [
+                "Apply the same code manually and watch the total.",
+                "Check the coupon API response and any discount line item."
+              ],
+              "evidence": []
+            },
+            {
+              "id": "f2",
+              "check": "step_failure",
+              "severity": "error",
+              "stepId": "apply_coupon",
+              "viewport": "desktop",
+              "message": "Coupon was submitted, but the cart total did not decrease.",
+              "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+              "nextSteps": [
+                "Read the step error and screenshot.",
+                "Re-run with --headed to watch the same path."
+              ],
+              "evidence": [
+                "URL: http://127.0.0.1:4173/cart?fail=coupon_silent_fail",
+                "Coupon was submitted, but the cart total did not decrease."
+              ]
+            }
+          ],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:58.632Z",
+          "endedAt": "2026-12-29T16:29:58.632Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:58.632Z",
+          "endedAt": "2026-12-29T16:29:58.632Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:58.632Z",
+          "endedAt": "2026-12-29T16:29:58.632Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:58.632Z",
+          "endedAt": "2026-12-29T16:29:58.632Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:29:58.632Z",
+          "endedAt": "2026-12-29T16:29:58.632Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "id": "f1",
+          "check": "coupon_not_applied",
+          "severity": "error",
+          "stepId": "apply_coupon",
+          "viewport": "desktop",
+          "message": "The coupon did not change the cart discount or total.",
+          "probableCause": "A coupon was submitted, but the cart or checkout totals did not show a discount. The code may be invalid, or the UI may have reported success without changing the price.",
+          "nextSteps": [
+            "Apply the same code manually and watch the total.",
+            "Check the coupon API response and any discount line item."
+          ],
+          "evidence": []
+        },
+        {
+          "id": "f2",
+          "check": "step_failure",
+          "severity": "error",
+          "stepId": "apply_coupon",
+          "viewport": "desktop",
+          "message": "Coupon was submitted, but the cart total did not decrease.",
+          "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+          "nextSteps": [
+            "Read the step error and screenshot.",
+            "Re-run with --headed to watch the same path."
+          ],
+          "evidence": [
+            "URL: http://127.0.0.1:4173/cart?fail=coupon_silent_fail",
+            "Coupon was submitted, but the cart total did not decrease."
+          ]
+        }
+      ],
+      "traceRel": "traces/desktop.zip",
+      "cartTotalCents": 2800,
+      "couponApplied": false
+    }
+  ],
+  "safety": {
+    "robotsRespected": true,
+    "robotsNotes": [
+      "Local fixture target: robots.txt is recorded but loopback audits are allowed.",
+      "Adapter for desktop: fixture"
+    ],
+    "paymentPolicy": "Only well-known test card numbers are submitted. Real cards are refused.",
+    "captchaPolicy": "CAPTCHA and bot-protection challenges stop the audit. No bypass is attempted."
+  },
+  "limitations": [
+    "Shopify and WooCommerce adapters are implemented from public storefront patterns and were not run against live merchant stores in this repository's verification.",
+    "The generic adapter uses heuristics and may miss custom checkout UIs.",
+    "Tax and shipping checks depend on amounts being visible in the page.",
+    "The Playwright runner cannot execute on Vercel serverless; use the CLI or Docker image."
+  ]
+}

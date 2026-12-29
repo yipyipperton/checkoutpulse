@@ -1,0 +1,318 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { formatCents } from "../money.js";
+import { isKnownTestPan } from "../safety/payment.js";
+import {
+  captchaPage,
+  cartPage,
+  checkoutPage,
+  confirmationPage,
+  homePage,
+  productPage,
+} from "./pages.js";
+import { modesFromRequest } from "./modes.js";
+import type { FixtureFailureMode } from "../types.js";
+
+const PRODUCT = {
+  sku: "aurora-mug",
+  title: "Aurora Ceramic Mug",
+  priceCents: 2800,
+};
+
+interface CartItem {
+  sku: string;
+  title: string;
+  variant: string;
+  qty: number;
+  priceCents: number;
+}
+
+interface Session {
+  items: CartItem[];
+  coupon?: string;
+  discountCents: number;
+  shippingCents: number;
+  shippingId?: string;
+  taxCents: number;
+}
+
+const sessions = new Map<string, Session>();
+
+function publicDir(): string {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const candidates = [
+    join(here, "..", "..", "fixture-store", "public"),
+    join(here, "..", "fixture-store", "public"),
+  ];
+  return candidates[0]!;
+}
+
+function cookieId(req: IncomingMessage): string {
+  const raw = req.headers.cookie ?? "";
+  const match = raw.match(/(?:^|;\s*)nl_sid=([^;]+)/);
+  if (match?.[1]) return match[1];
+  return `s_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+}
+
+function getSession(id: string): Session {
+  let session = sessions.get(id);
+  if (!session) {
+    session = { items: [], discountCents: 0, shippingCents: 0, taxCents: 0 };
+    sessions.set(id, session);
+  }
+  return session;
+}
+
+function subtotal(session: Session): number {
+  return session.items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);
+}
+
+function computeTax(session: Session): number {
+  const taxable = Math.max(0, subtotal(session) - session.discountCents + session.shippingCents);
+  return Math.round(taxable * 0.08);
+}
+
+function cartPayload(session: Session) {
+  const sub = subtotal(session);
+  const total = Math.max(0, sub - session.discountCents);
+  return {
+    items: session.items,
+    subtotalCents: sub,
+    discountCents: session.discountCents,
+    totalCents: total,
+    subtotalLabel: formatCents(sub),
+    discountLabel: formatCents(session.discountCents),
+    totalLabel: formatCents(total),
+    coupon: session.coupon ?? null,
+  };
+}
+
+function checkoutPayload(session: Session, modes: Set<FixtureFailureMode>) {
+  session.taxCents = computeTax(session);
+  const sub = subtotal(session);
+  let total = Math.max(0, sub - session.discountCents + session.shippingCents + session.taxCents);
+  if (modes.has("price_mismatch")) {
+    total += 500;
+  }
+  return {
+    ...cartPayload(session),
+    shippingCents: session.shippingCents,
+    taxCents: session.taxCents,
+    shippingLabel: session.shippingCents ? formatCents(session.shippingCents) : "—",
+    taxLabel: session.taxCents ? formatCents(session.taxCents) : "—",
+    totalCents: total,
+    totalLabel: formatCents(total),
+  };
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function send(res: ServerResponse, status: number, body: string, type: string, sid: string): void {
+  res.writeHead(status, {
+    "content-type": type,
+    "set-cookie": `nl_sid=${sid}; Path=/; HttpOnly; SameSite=Lax`,
+    "cache-control": "no-store",
+  });
+  res.end(body);
+}
+
+function json(res: ServerResponse, status: number, data: unknown, sid: string): void {
+  send(res, status, JSON.stringify(data), "application/json; charset=utf-8", sid);
+}
+
+function failQuery(url: URL): string {
+  return url.searchParams.get("fail") ?? "";
+}
+
+export async function handleFixture(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const sid = cookieId(req);
+  const session = getSession(sid);
+  const host = req.headers.host ?? "127.0.0.1";
+  const url = new URL(req.url ?? "/", `http://${host}`);
+  const modes = modesFromRequest(url);
+  const method = req.method ?? "GET";
+
+  if (url.pathname === "/health") {
+    json(res, 200, { ok: true }, sid);
+    return;
+  }
+
+  if (url.pathname === "/robots.txt") {
+    send(res, 200, "User-agent: *\nAllow: /\n", "text/plain; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/styles.css") {
+    const css = await readFile(join(publicDir(), "styles.css"), "utf8");
+    send(res, 200, css, "text/css; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/captcha") {
+    send(res, 200, captchaPage(), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/" && method === "GET") {
+    send(res, 200, homePage(), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/products/aurora-mug" && method === "GET") {
+    send(res, 200, productPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/cart" && method === "GET") {
+    send(res, 200, cartPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/checkout" && method === "GET") {
+    send(
+      res,
+      200,
+      checkoutPage(failQuery(url), modes.has("js_error_checkout"), modes.has("mobile_overlay")),
+      "text/html; charset=utf-8",
+      sid,
+    );
+    return;
+  }
+
+  if (url.pathname === "/confirmation" && method === "GET") {
+    send(res, 200, confirmationPage(url.searchParams.get("order") ?? "NL-TEST"), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/api/cart" && method === "GET") {
+    json(res, 200, cartPayload(session), sid);
+    return;
+  }
+
+  if (url.pathname === "/api/cart" && method === "POST") {
+    if (modes.has("broken_add_to_cart")) {
+      json(res, 500, { ok: false, error: "Cart service unavailable" }, sid);
+      return;
+    }
+    const body = JSON.parse((await readBody(req)) || "{}") as { variant?: string; qty?: number };
+    const variant = body.variant === "ink" ? "Ink" : "Sand";
+    session.items = [
+      {
+        sku: PRODUCT.sku,
+        title: PRODUCT.title,
+        variant,
+        qty: Math.max(1, Number(body.qty) || 1),
+        priceCents: PRODUCT.priceCents,
+      },
+    ];
+    json(res, 200, { ok: true, cart: cartPayload(session) }, sid);
+    return;
+  }
+
+  if (url.pathname === "/api/coupon" && method === "POST") {
+    const body = JSON.parse((await readBody(req)) || "{}") as { code?: string };
+    const code = (body.code ?? "").trim().toUpperCase();
+    if (code !== "PULSE10") {
+      json(res, 200, { ok: false, message: "That code is not valid." }, sid);
+      return;
+    }
+    if (modes.has("coupon_silent_fail")) {
+      json(res, 200, { ok: true, message: "Coupon applied." }, sid);
+      return;
+    }
+    session.coupon = code;
+    session.discountCents = Math.round(subtotal(session) * 0.1);
+    json(res, 200, { ok: true, message: "Coupon applied.", cart: cartPayload(session) }, sid);
+    return;
+  }
+
+  if (url.pathname === "/api/shipping" && method === "GET") {
+    if (modes.has("shipping_api_500")) {
+      json(res, 500, { ok: false, error: "Shipping provider timeout" }, sid);
+      return;
+    }
+    json(
+      res,
+      200,
+      {
+        ok: true,
+        rates: [
+          { id: "standard", label: "Standard · $5.00", cents: 500 },
+          { id: "express", label: "Express · $12.00", cents: 1200 },
+        ],
+      },
+      sid,
+    );
+    return;
+  }
+
+  if (url.pathname === "/api/shipping/select" && method === "POST") {
+    const body = JSON.parse((await readBody(req)) || "{}") as { id?: string };
+    session.shippingId = body.id === "express" ? "express" : "standard";
+    session.shippingCents = session.shippingId === "express" ? 1200 : 500;
+    session.taxCents = computeTax(session);
+    json(res, 200, checkoutPayload(session, modes), sid);
+    return;
+  }
+
+  if (url.pathname === "/api/checkout" && method === "GET") {
+    json(res, 200, checkoutPayload(session, modes), sid);
+    return;
+  }
+
+  if (url.pathname === "/api/pay" && method === "POST") {
+    if (modes.has("slow_payment")) {
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
+    }
+    const body = JSON.parse((await readBody(req)) || "{}") as { card?: string; email?: string };
+    if (!isKnownTestPan(body.card ?? "")) {
+      json(res, 400, { ok: false, error: "Only the documented test card is accepted." }, sid);
+      return;
+    }
+    if (!session.items.length) {
+      json(res, 400, { ok: false, error: "Cart is empty." }, sid);
+      return;
+    }
+    const orderId = `NL-${Date.now().toString().slice(-8)}`;
+    sessions.set(sid, { items: [], discountCents: 0, shippingCents: 0, taxCents: 0 });
+    json(res, 200, { ok: true, orderId }, sid);
+    return;
+  }
+
+  send(res, 404, "Not found", "text/plain; charset=utf-8", sid);
+}
+
+export function startFixtureServer(port = Number(process.env.FIXTURE_PORT ?? 4173)): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = createServer((req, res) => {
+    handleFixture(req, res).catch((err) => {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end(err instanceof Error ? err.message : "Fixture error");
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.listen(port, "127.0.0.1", () => {
+      resolve({
+        port,
+        close: () =>
+          new Promise((resClose, rejClose) => {
+            server.close((err) => (err ? rejClose(err) : resClose()));
+          }),
+      });
+    });
+    server.on("error", reject);
+  });
+}
+
+const entry = process.argv[1] ?? "";
+if (entry.endsWith("fixture/server.js") || entry.endsWith("fixture/server.ts")) {
+  const port = Number(process.env.FIXTURE_PORT ?? 4173);
+  startFixtureServer(port).then(() => {
+    process.stdout.write(`Northline Goods fixture store at http://127.0.0.1:${port}\n`);
+  });
+}

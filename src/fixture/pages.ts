@@ -1,0 +1,291 @@
+export function layout(title: string, body: string, extraHead = ""): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="checkoutpulse-fixture" content="1" />
+  <title>${title} · Northline Goods</title>
+  <link rel="stylesheet" href="/styles.css" />
+  ${extraHead}
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/">NORTHLINE GOODS</a>
+      <nav class="nav">
+        <a href="/products/aurora-mug">Shop</a>
+        <a href="/cart" data-testid="cart-link">Cart</a>
+      </nav>
+    </header>
+    ${body}
+    <footer>Local fixture store for CheckoutPulse. Test payments only. No real orders.</footer>
+  </div>
+</body>
+</html>`;
+}
+
+export function homePage(): string {
+  return layout(
+    "Home",
+    `<section class="hero">
+      <div class="gallery" aria-hidden="true"><div class="mug"></div></div>
+      <div>
+        <p class="muted">Small-batch ceramics</p>
+        <h1>Everyday objects, made to last.</h1>
+        <p class="lede">Northline Goods is a local fixture shop used to exercise CheckoutPulse. Nothing here charges a real card.</p>
+        <p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>
+      </div>
+    </section>`,
+  );
+}
+
+export function productPage(failQuery: string): string {
+  const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
+  return layout(
+    "Aurora Mug",
+    `<section class="hero">
+      <div class="gallery" aria-hidden="true"><div class="mug"></div></div>
+      <div>
+        <p class="muted">Drinkware</p>
+        <h1>Aurora Ceramic Mug</h1>
+        <p class="price" data-testid="product-price">$28.00</p>
+        <p class="lede">A 12 oz stoneware mug with a satin glaze. Choose a finish, then add it to your cart.</p>
+        <form id="product-form" data-testid="product-form">
+          <div class="field">
+            <label for="variant">Finish</label>
+            <select id="variant" name="variant" data-testid="variant-select">
+              <option value="">Select a finish</option>
+              <option value="sand">Sand</option>
+              <option value="ink">Ink</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="qty">Quantity</label>
+            <input id="qty" name="qty" type="number" min="1" value="1" />
+          </div>
+          <button type="submit" data-testid="add-to-cart" id="add-to-cart">Add to cart</button>
+          <p id="product-status" class="muted" role="status"></p>
+        </form>
+      </div>
+    </section>
+    <script>
+      const fail = ${JSON.stringify(failQuery)};
+      const form = document.getElementById('product-form');
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const status = document.getElementById('product-status');
+        const variant = document.getElementById('variant').value;
+        const qty = Number(document.getElementById('qty').value || '1');
+        if (!variant) { status.textContent = 'Choose a finish first.'; return; }
+        status.textContent = 'Adding…';
+        const res = await fetch('/api/cart' + (fail ? '?fail=' + encodeURIComponent(fail) : ''), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sku: 'aurora-mug', variant, qty })
+        });
+        if (!res.ok) {
+          status.textContent = 'Could not add to cart.';
+          return;
+        }
+        const data = await res.json();
+        if (!data.ok) {
+          status.textContent = data.error || 'Could not add to cart.';
+          return;
+        }
+        status.textContent = 'Added to cart.';
+        window.location.href = '/cart' + (fail ? '?fail=' + encodeURIComponent(fail) : '');
+      });
+    </script>`,
+  );
+}
+
+export function cartPage(failQuery: string): string {
+  const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
+  return layout(
+    "Cart",
+    `<section style="padding: 28px 0 48px">
+      <h1>Your cart</h1>
+      <div id="cart-root" class="card" data-testid="cart-root">Loading cart…</div>
+      <p id="coupon-status" class="muted" role="status" data-testid="coupon-status"></p>
+    </section>
+    <script>
+      const fail = ${JSON.stringify(failQuery)};
+      const suffix = fail ? '?fail=' + encodeURIComponent(fail) : '';
+      async function load() {
+        const res = await fetch('/api/cart' + suffix);
+        const cart = await res.json();
+        const root = document.getElementById('cart-root');
+        if (!cart.items.length) {
+          root.innerHTML = '<p>Your cart is empty.</p><p><a href="/products/aurora-mug">Continue shopping</a></p>';
+          return;
+        }
+        const item = cart.items[0];
+        root.innerHTML = \`
+          <p data-testid="cart-line"><strong>\${item.title}</strong> · \${item.variant} · qty \${item.qty}</p>
+          <form id="coupon-form" class="row" data-testid="coupon-form">
+            <input id="coupon" name="coupon" data-testid="coupon-input" placeholder="Coupon code" />
+            <button type="submit" class="secondary" data-testid="apply-coupon">Apply coupon</button>
+          </form>
+          <div class="totals">
+            <div><span>Subtotal</span><span data-testid="cart-subtotal">\${cart.subtotalLabel}</span></div>
+            <div><span>Discount</span><span data-testid="cart-discount">\${cart.discountLabel}</span></div>
+            <div class="grand"><span>Estimated total</span><span data-testid="cart-total">\${cart.totalLabel}</span></div>
+          </div>
+          <p style="margin-top:18px"><a class="btn" href="/checkout\${suffix}" data-testid="checkout-button">Checkout</a></p>
+        \`;
+        document.getElementById('coupon-form').addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const code = document.getElementById('coupon').value;
+          const apply = await fetch('/api/coupon' + suffix, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code })
+          });
+          const result = await apply.json();
+          await load();
+          document.getElementById('coupon-status').textContent = result.message || '';
+        });
+      }
+      load();
+    </script>`,
+  );
+}
+
+export function checkoutPage(failQuery: string, jsError: boolean, mobileOverlay: boolean): string {
+  const extra = jsError
+    ? `<script>window.addEventListener('DOMContentLoaded', () => { throw new Error('Fixture checkout crashed while rendering payment form'); });</script>`
+    : "";
+  const overlay = mobileOverlay
+    ? `<div class="overlay mobile-block" data-testid="mobile-overlay" role="dialog" aria-label="Newsletter">
+        <div class="sheet">
+          <h2>Join the list</h2>
+          <p>This overlay is a fixture failure mode. It covers the pay button on small screens.</p>
+        </div>
+      </div>`
+    : "";
+  return layout(
+    "Checkout",
+    `<section style="padding: 28px 0 48px">
+      <h1>Checkout</h1>
+      <div class="grid-2">
+        <form id="checkout-form" class="card" data-testid="checkout-form">
+          <h2>Contact</h2>
+          <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required /></div>
+          <h2>Shipping</h2>
+          <div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" required /></div>
+          <div class="field"><label for="address">Address</label><input id="address" name="address" autocomplete="street-address" required /></div>
+          <div class="grid-2">
+            <div class="field"><label for="city">City</label><input id="city" name="city" required /></div>
+            <div class="field"><label for="zip">ZIP</label><input id="zip" name="zip" required /></div>
+          </div>
+          <button type="button" class="secondary" id="calc-shipping" data-testid="calc-shipping">Calculate shipping</button>
+          <p id="shipping-status" class="muted" role="status"></p>
+          <div class="field">
+            <label for="ship-method">Shipping method</label>
+            <select id="ship-method" name="shipMethod" data-testid="ship-method"></select>
+          </div>
+          <h2>Payment</h2>
+          <p class="muted">Use the test card 4242 4242 4242 4242. Real cards are rejected.</p>
+          <div class="field"><label for="card">Card number</label><input id="card" name="card" inputmode="numeric" autocomplete="cc-number" required /></div>
+          <div class="grid-2">
+            <div class="field"><label for="exp">Expiry</label><input id="exp" name="exp" placeholder="MM/YY" required /></div>
+            <div class="field"><label for="cvc">CVC</label><input id="cvc" name="cvc" required /></div>
+          </div>
+          <button type="submit" data-testid="pay-button" id="pay-button">Pay now</button>
+          <p id="pay-status" class="muted" role="status"></p>
+        </form>
+        <aside class="card">
+          <h2>Order summary</h2>
+          <div id="summary" data-testid="checkout-summary">Loading…</div>
+        </aside>
+      </div>
+    </section>
+    ${overlay}
+    <script>
+      const fail = ${JSON.stringify(failQuery)};
+      const suffix = fail ? '?fail=' + encodeURIComponent(fail) : '';
+      async function refreshSummary() {
+        const res = await fetch('/api/checkout' + suffix);
+        const data = await res.json();
+        document.getElementById('summary').innerHTML = \`
+          <div class="totals">
+            <div><span>Subtotal</span><span>\${data.subtotalLabel}</span></div>
+            <div><span>Discount</span><span data-testid="checkout-discount">\${data.discountLabel}</span></div>
+            <div><span>Shipping</span><span data-testid="checkout-shipping">\${data.shippingLabel}</span></div>
+            <div><span>Tax</span><span data-testid="checkout-tax">\${data.taxLabel}</span></div>
+            <div class="grand"><span>Total</span><span data-testid="checkout-total">\${data.totalLabel}</span></div>
+          </div>\`;
+        return data;
+      }
+      document.getElementById('calc-shipping').addEventListener('click', async () => {
+        const status = document.getElementById('shipping-status');
+        status.textContent = 'Calculating shipping…';
+        const res = await fetch('/api/shipping' + suffix);
+        if (!res.ok) {
+          status.textContent = 'Shipping calculation failed.';
+          return;
+        }
+        const data = await res.json();
+        const select = document.getElementById('ship-method');
+        select.innerHTML = data.rates.map(r => '<option value="' + r.id + '">' + r.label + '</option>').join('');
+        await fetch('/api/shipping/select' + suffix, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: data.rates[0].id })
+        });
+        await refreshSummary();
+        status.textContent = 'Shipping updated.';
+      });
+      document.getElementById('checkout-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const status = document.getElementById('pay-status');
+        status.textContent = 'Processing payment…';
+        const payload = {
+          email: document.getElementById('email').value,
+          name: document.getElementById('name').value,
+          address: document.getElementById('address').value,
+          city: document.getElementById('city').value,
+          zip: document.getElementById('zip').value,
+          card: document.getElementById('card').value,
+          exp: document.getElementById('exp').value,
+          cvc: document.getElementById('cvc').value
+        };
+        const res = await fetch('/api/pay' + suffix, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          status.textContent = data.error || 'Payment failed.';
+          return;
+        }
+        window.location.href = '/confirmation?order=' + encodeURIComponent(data.orderId) + (fail ? '&fail=' + encodeURIComponent(fail) : '');
+      });
+      refreshSummary();
+    </script>`,
+    extra,
+  );
+}
+
+export function confirmationPage(orderId: string): string {
+  return layout(
+    "Order confirmed",
+    `<section class="card" style="margin: 36px 0" data-testid="confirmation">
+      <p class="banner ok">Thank you. Your test order is confirmed.</p>
+      <h1>Order ${orderId}</h1>
+      <p>This confirmation is generated by the local fixture store. No payment was captured.</p>
+      <p><a href="/products/aurora-mug">Back to the shop</a></p>
+    </section>`,
+  );
+}
+
+export function captchaPage(): string {
+  return layout(
+    "Challenge",
+    `<section class="card" style="margin:36px 0">
+      <h1>Verify you are human</h1>
+      <div class="g-recaptcha" data-sitekey="fixture-site-key"></div>
+      <iframe title="recaptcha" src="https://www.google.com/recaptcha/api2/anchor" width="300" height="80"></iframe>
+    </section>`,
+  );
+}

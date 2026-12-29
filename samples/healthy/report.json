@@ -1,0 +1,521 @@
+{
+  "tool": "CheckoutPulse",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-29T16:28:22.709Z",
+  "targetUrl": "http://127.0.0.1:4173/products/aurora-mug",
+  "adapter": "fixture",
+  "authorized": true,
+  "status": "passed",
+  "summary": {
+    "stepsPassed": 20,
+    "stepsFailed": 0,
+    "stepsSkipped": 0,
+    "findings": 0,
+    "errors": 0,
+    "warnings": 0
+  },
+  "viewports": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1280,
+        "height": 800
+      },
+      "status": "passed",
+      "startedAt": "2026-12-29T16:27:57.243Z",
+      "endedAt": "2026-12-29T16:28:12.762Z",
+      "durationMs": 15519,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:27:57.870Z",
+          "endedAt": "2026-12-29T16:27:59.289Z",
+          "durationMs": 1419,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:27:59.892Z",
+          "endedAt": "2026-12-29T16:28:01.107Z",
+          "durationMs": 1215,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:01.412Z",
+          "endedAt": "2026-12-29T16:28:03.151Z",
+          "durationMs": 1739,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:03.414Z",
+          "endedAt": "2026-12-29T16:28:04.474Z",
+          "durationMs": 1060,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:04.707Z",
+          "endedAt": "2026-12-29T16:28:05.872Z",
+          "durationMs": 1165,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:06.100Z",
+          "endedAt": "2026-12-29T16:28:07.141Z",
+          "durationMs": 1041,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-start_checkout.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:07.458Z",
+          "endedAt": "2026-12-29T16:28:09.192Z",
+          "durationMs": 1734,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-fill_contact_shipping.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:09.505Z",
+          "endedAt": "2026-12-29T16:28:10.023Z",
+          "durationMs": 518,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-check_shipping_tax.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "shipping=500 tax=242 total=3262"
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:10.293Z",
+          "endedAt": "2026-12-29T16:28:11.659Z",
+          "durationMs": 1366,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-pay.png",
+            "consoleErrors": [],
+            "failedRequests": [
+              {
+                "url": "http://127.0.0.1:4173/api/shipping/select",
+                "method": "POST",
+                "errorText": "net::ERR_ABORTED",
+                "resourceType": "fetch"
+              }
+            ],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61691093",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:11.876Z",
+          "endedAt": "2026-12-29T16:28:12.254Z",
+          "durationMs": 378,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-confirmation.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61691093",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        }
+      ],
+      "findings": [],
+      "traceRel": "traces/desktop.zip",
+      "cartTotalCents": 2520,
+      "checkoutTotalCents": 3262,
+      "shippingCents": 500,
+      "taxCents": 242,
+      "couponApplied": true
+    },
+    {
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "status": "passed",
+      "startedAt": "2026-12-29T16:28:12.762Z",
+      "endedAt": "2026-12-29T16:28:22.543Z",
+      "durationMs": 9781,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:13.287Z",
+          "endedAt": "2026-12-29T16:28:14.053Z",
+          "durationMs": 766,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:14.233Z",
+          "endedAt": "2026-12-29T16:28:14.838Z",
+          "durationMs": 605,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:15.064Z",
+          "endedAt": "2026-12-29T16:28:15.997Z",
+          "durationMs": 933,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:16.122Z",
+          "endedAt": "2026-12-29T16:28:16.713Z",
+          "durationMs": 591,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:16.836Z",
+          "endedAt": "2026-12-29T16:28:17.651Z",
+          "durationMs": 815,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:17.750Z",
+          "endedAt": "2026-12-29T16:28:18.480Z",
+          "durationMs": 730,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-start_checkout.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:18.634Z",
+          "endedAt": "2026-12-29T16:28:19.895Z",
+          "durationMs": 1261,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-fill_contact_shipping.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:20.041Z",
+          "endedAt": "2026-12-29T16:28:20.567Z",
+          "durationMs": 526,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-check_shipping_tax.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "shipping=500 tax=242 total=3262"
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:20.765Z",
+          "endedAt": "2026-12-29T16:28:21.666Z",
+          "durationMs": 901,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-pay.png",
+            "consoleErrors": [],
+            "failedRequests": [
+              {
+                "url": "http://127.0.0.1:4173/api/shipping/select",
+                "method": "POST",
+                "errorText": "net::ERR_ABORTED",
+                "resourceType": "fetch"
+              }
+            ],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61701291",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:28:21.725Z",
+          "endedAt": "2026-12-29T16:28:22.090Z",
+          "durationMs": 365,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-confirmation.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61701291",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        }
+      ],
+      "findings": [],
+      "traceRel": "traces/mobile.zip",
+      "cartTotalCents": 2520,
+      "checkoutTotalCents": 3262,
+      "shippingCents": 500,
+      "taxCents": 242,
+      "couponApplied": true
+    }
+  ],
+  "safety": {
+    "robotsRespected": true,
+    "robotsNotes": [
+      "Local fixture target: robots.txt is recorded but loopback audits are allowed.",
+      "Adapter for desktop: fixture",
+      "Adapter for mobile: fixture"
+    ],
+    "paymentPolicy": "Only well-known test card numbers are submitted. Real cards are refused.",
+    "captchaPolicy": "CAPTCHA and bot-protection challenges stop the audit. No bypass is attempted."
+  },
+  "limitations": [
+    "Shopify and WooCommerce adapters are implemented from public storefront patterns and were not run against live merchant stores in this repository's verification.",
+    "The generic adapter uses heuristics and may miss custom checkout UIs.",
+    "Tax and shipping checks depend on amounts being visible in the page.",
+    "The Playwright runner cannot execute on Vercel serverless; use the CLI or Docker image."
+  ]
+}

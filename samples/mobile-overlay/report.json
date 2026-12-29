@@ -1,0 +1,550 @@
+{
+  "tool": "CheckoutPulse",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-29T16:30:40.174Z",
+  "targetUrl": "http://127.0.0.1:4173/products/aurora-mug?fail=mobile_overlay",
+  "adapter": "fixture",
+  "authorized": true,
+  "status": "failed",
+  "summary": {
+    "stepsPassed": 18,
+    "stepsFailed": 1,
+    "stepsSkipped": 1,
+    "findings": 1,
+    "errors": 1,
+    "warnings": 0
+  },
+  "viewports": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1280,
+        "height": 800
+      },
+      "status": "passed",
+      "startedAt": "2026-12-29T16:30:10.928Z",
+      "endedAt": "2026-12-29T16:30:28.071Z",
+      "durationMs": 17143,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:11.628Z",
+          "endedAt": "2026-12-29T16:30:12.898Z",
+          "durationMs": 1270,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=mobile_overlay",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:13.229Z",
+          "endedAt": "2026-12-29T16:30:14.006Z",
+          "durationMs": 777,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=mobile_overlay",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:14.359Z",
+          "endedAt": "2026-12-29T16:30:15.580Z",
+          "durationMs": 1221,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:15.965Z",
+          "endedAt": "2026-12-29T16:30:16.914Z",
+          "durationMs": 949,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:17.319Z",
+          "endedAt": "2026-12-29T16:30:19.223Z",
+          "durationMs": 1904,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:19.525Z",
+          "endedAt": "2026-12-29T16:30:20.847Z",
+          "durationMs": 1322,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-start_checkout.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:21.303Z",
+          "endedAt": "2026-12-29T16:30:24.096Z",
+          "durationMs": 2793,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-fill_contact_shipping.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:24.359Z",
+          "endedAt": "2026-12-29T16:30:24.976Z",
+          "durationMs": 617,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-check_shipping_tax.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "shipping=500 tax=242 total=3262"
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:25.217Z",
+          "endedAt": "2026-12-29T16:30:26.314Z",
+          "durationMs": 1097,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-pay.png",
+            "consoleErrors": [],
+            "failedRequests": [
+              {
+                "url": "http://127.0.0.1:4173/api/shipping/select?fail=mobile_overlay",
+                "method": "POST",
+                "errorText": "net::ERR_ABORTED",
+                "resourceType": "fetch"
+              }
+            ],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61825827&fail=mobile_overlay",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:26.455Z",
+          "endedAt": "2026-12-29T16:30:27.055Z",
+          "durationMs": 600,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-confirmation.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61825827&fail=mobile_overlay",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        }
+      ],
+      "findings": [],
+      "traceRel": "traces/desktop.zip",
+      "cartTotalCents": 2520,
+      "checkoutTotalCents": 3262,
+      "shippingCents": 500,
+      "taxCents": 242,
+      "couponApplied": true
+    },
+    {
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "status": "failed",
+      "startedAt": "2026-12-29T16:30:28.071Z",
+      "endedAt": "2026-12-29T16:30:40.063Z",
+      "durationMs": 11992,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:28.799Z",
+          "endedAt": "2026-12-29T16:30:30.294Z",
+          "durationMs": 1495,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=mobile_overlay",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:30.951Z",
+          "endedAt": "2026-12-29T16:30:31.791Z",
+          "durationMs": 840,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=mobile_overlay",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:32.037Z",
+          "endedAt": "2026-12-29T16:30:33.354Z",
+          "durationMs": 1317,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:33.582Z",
+          "endedAt": "2026-12-29T16:30:34.098Z",
+          "durationMs": 516,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:34.184Z",
+          "endedAt": "2026-12-29T16:30:34.921Z",
+          "durationMs": 737,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=mobile_overlay",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:35.060Z",
+          "endedAt": "2026-12-29T16:30:35.853Z",
+          "durationMs": 793,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-start_checkout.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:36.036Z",
+          "endedAt": "2026-12-29T16:30:38.004Z",
+          "durationMs": 1968,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-fill_contact_shipping.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:30:38.166Z",
+          "endedAt": "2026-12-29T16:30:38.925Z",
+          "durationMs": 759,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-check_shipping_tax.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "shipping=500 tax=242 total=3262"
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "failed",
+          "startedAt": "2026-12-29T16:30:39.316Z",
+          "endedAt": "2026-12-29T16:30:39.574Z",
+          "durationMs": 258,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "error": "A mobile overlay is covering the pay button.",
+          "evidence": {
+            "screenshotRel": "screenshots/mobile-pay.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [
+            {
+              "id": "f1",
+              "check": "step_failure",
+              "severity": "error",
+              "stepId": "pay",
+              "viewport": "mobile",
+              "message": "A mobile overlay is covering the pay button.",
+              "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+              "nextSteps": [
+                "Read the step error and screenshot.",
+                "Re-run with --headed to watch the same path."
+              ],
+              "evidence": [
+                "URL: http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+                "A mobile overlay is covering the pay button."
+              ]
+            }
+          ],
+          "notes": []
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:30:39.775Z",
+          "endedAt": "2026-12-29T16:30:39.775Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "id": "f1",
+          "check": "step_failure",
+          "severity": "error",
+          "stepId": "pay",
+          "viewport": "mobile",
+          "message": "A mobile overlay is covering the pay button.",
+          "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+          "nextSteps": [
+            "Read the step error and screenshot.",
+            "Re-run with --headed to watch the same path."
+          ],
+          "evidence": [
+            "URL: http://127.0.0.1:4173/checkout?fail=mobile_overlay",
+            "A mobile overlay is covering the pay button."
+          ]
+        }
+      ],
+      "traceRel": "traces/mobile.zip",
+      "cartTotalCents": 2520,
+      "checkoutTotalCents": 3262,
+      "shippingCents": 500,
+      "taxCents": 242,
+      "couponApplied": true
+    }
+  ],
+  "safety": {
+    "robotsRespected": true,
+    "robotsNotes": [
+      "Local fixture target: robots.txt is recorded but loopback audits are allowed.",
+      "Adapter for desktop: fixture",
+      "Adapter for mobile: fixture"
+    ],
+    "paymentPolicy": "Only well-known test card numbers are submitted. Real cards are refused.",
+    "captchaPolicy": "CAPTCHA and bot-protection challenges stop the audit. No bypass is attempted."
+  },
+  "limitations": [
+    "Shopify and WooCommerce adapters are implemented from public storefront patterns and were not run against live merchant stores in this repository's verification.",
+    "The generic adapter uses heuristics and may miss custom checkout UIs.",
+    "Tax and shipping checks depend on amounts being visible in the page.",
+    "The Playwright runner cannot execute on Vercel serverless; use the CLI or Docker image."
+  ]
+}

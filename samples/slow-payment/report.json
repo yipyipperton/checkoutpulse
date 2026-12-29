@@ -1,0 +1,347 @@
+{
+  "tool": "CheckoutPulse",
+  "version": "0.1.0",
+  "generatedAt": "2026-12-29T16:31:24.810Z",
+  "targetUrl": "http://127.0.0.1:4173/products/aurora-mug?fail=slow_payment",
+  "adapter": "fixture",
+  "authorized": true,
+  "status": "failed",
+  "summary": {
+    "stepsPassed": 8,
+    "stepsFailed": 1,
+    "stepsSkipped": 1,
+    "findings": 2,
+    "errors": 1,
+    "warnings": 1
+  },
+  "viewports": [
+    {
+      "viewport": {
+        "name": "desktop",
+        "width": 1280,
+        "height": 800
+      },
+      "status": "failed",
+      "startedAt": "2026-12-29T16:31:00.821Z",
+      "endedAt": "2026-12-29T16:31:24.737Z",
+      "durationMs": 23916,
+      "steps": [
+        {
+          "id": "land_product",
+          "name": "Land on product",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:01.219Z",
+          "endedAt": "2026-12-29T16:31:02.198Z",
+          "durationMs": 979,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-land_product.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=slow_payment",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "select_variant",
+          "name": "Select variant",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:02.482Z",
+          "endedAt": "2026-12-29T16:31:03.168Z",
+          "durationMs": 686,
+          "attempts": 1,
+          "timeoutMs": 10000,
+          "slowMs": 4000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-select_variant.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/products/aurora-mug?fail=slow_payment",
+            "title": "Aurora Mug · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Selected variant: sand"
+          ]
+        },
+        {
+          "id": "add_to_cart",
+          "name": "Add to cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:03.477Z",
+          "endedAt": "2026-12-29T16:31:04.421Z",
+          "durationMs": 944,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-add_to_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=slow_payment",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "open_cart",
+          "name": "Open cart",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:04.576Z",
+          "endedAt": "2026-12-29T16:31:05.229Z",
+          "durationMs": 653,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-open_cart.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=slow_payment",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "Cart total cents: 2800"
+          ]
+        },
+        {
+          "id": "apply_coupon",
+          "name": "Apply coupon",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:05.378Z",
+          "endedAt": "2026-12-29T16:31:06.515Z",
+          "durationMs": 1137,
+          "attempts": 1,
+          "timeoutMs": 12000,
+          "slowMs": 5000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-apply_coupon.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/cart?fail=slow_payment",
+            "title": "Cart · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "start_checkout",
+          "name": "Start checkout",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:06.663Z",
+          "endedAt": "2026-12-29T16:31:07.570Z",
+          "durationMs": 907,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-start_checkout.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=slow_payment",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "fill_contact_shipping",
+          "name": "Fill contact and shipping",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:07.836Z",
+          "endedAt": "2026-12-29T16:31:09.276Z",
+          "durationMs": 1440,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-fill_contact_shipping.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=slow_payment",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": []
+        },
+        {
+          "id": "check_shipping_tax",
+          "name": "Check shipping and tax",
+          "status": "passed",
+          "startedAt": "2026-12-29T16:31:09.554Z",
+          "endedAt": "2026-12-29T16:31:10.303Z",
+          "durationMs": 749,
+          "attempts": 1,
+          "timeoutMs": 15000,
+          "slowMs": 6000,
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-check_shipping_tax.png",
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/checkout?fail=slow_payment",
+            "title": "Checkout · Northline Goods"
+          },
+          "findings": [],
+          "notes": [
+            "shipping=500 tax=242 total=3262"
+          ]
+        },
+        {
+          "id": "pay",
+          "name": "Pay with test method",
+          "status": "failed",
+          "startedAt": "2026-12-29T16:31:10.629Z",
+          "endedAt": "2026-12-29T16:31:23.969Z",
+          "durationMs": 13340,
+          "attempts": 1,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "error": "Step took 13340 ms, above the 8000 ms budget.",
+          "evidence": {
+            "screenshotRel": "screenshots/desktop-pay.png",
+            "consoleErrors": [],
+            "failedRequests": [
+              {
+                "url": "http://127.0.0.1:4173/api/shipping/select?fail=slow_payment",
+                "method": "POST",
+                "errorText": "net::ERR_ABORTED",
+                "resourceType": "fetch"
+              }
+            ],
+            "httpErrors": [],
+            "url": "http://127.0.0.1:4173/confirmation?order=NL-61883420&fail=slow_payment",
+            "title": "Order confirmed · Northline Goods"
+          },
+          "findings": [
+            {
+              "id": "f1",
+              "check": "slow_step",
+              "severity": "warning",
+              "stepId": "pay",
+              "viewport": "desktop",
+              "message": "Step took 13340 ms, above the 8000 ms budget.",
+              "probableCause": "The step finished, or nearly finished, outside the configured time budget. Shoppers on slower devices may abandon here.",
+              "nextSteps": [
+                "Compare this step's duration with the budget in the report.",
+                "Profile the slow request or third-party tag on this page."
+              ],
+              "evidence": [
+                "durationMs=13340",
+                "slowMs=8000"
+              ]
+            },
+            {
+              "id": "f2",
+              "check": "step_failure",
+              "severity": "error",
+              "stepId": "pay",
+              "viewport": "desktop",
+              "message": "Step took 13340 ms, above the 8000 ms budget.",
+              "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+              "nextSteps": [
+                "Read the step error and screenshot.",
+                "Re-run with --headed to watch the same path."
+              ],
+              "evidence": [
+                "URL: http://127.0.0.1:4173/confirmation?order=NL-61883420&fail=slow_payment",
+                "Step took 13340 ms, above the 8000 ms budget."
+              ]
+            }
+          ],
+          "notes": []
+        },
+        {
+          "id": "confirmation",
+          "name": "Reach confirmation",
+          "status": "skipped",
+          "startedAt": "2026-12-29T16:31:24.185Z",
+          "endedAt": "2026-12-29T16:31:24.185Z",
+          "durationMs": 0,
+          "attempts": 0,
+          "timeoutMs": 20000,
+          "slowMs": 8000,
+          "evidence": {
+            "consoleErrors": [],
+            "failedRequests": [],
+            "httpErrors": []
+          },
+          "findings": [],
+          "notes": [
+            "Skipped because an earlier step failed."
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "id": "f1",
+          "check": "slow_step",
+          "severity": "warning",
+          "stepId": "pay",
+          "viewport": "desktop",
+          "message": "Step took 13340 ms, above the 8000 ms budget.",
+          "probableCause": "The step finished, or nearly finished, outside the configured time budget. Shoppers on slower devices may abandon here.",
+          "nextSteps": [
+            "Compare this step's duration with the budget in the report.",
+            "Profile the slow request or third-party tag on this page."
+          ],
+          "evidence": [
+            "durationMs=13340",
+            "slowMs=8000"
+          ]
+        },
+        {
+          "id": "f2",
+          "check": "step_failure",
+          "severity": "error",
+          "stepId": "pay",
+          "viewport": "desktop",
+          "message": "Step took 13340 ms, above the 8000 ms budget.",
+          "probableCause": "The step did not reach its readiness condition before the timeout, or an adapter action threw.",
+          "nextSteps": [
+            "Read the step error and screenshot.",
+            "Re-run with --headed to watch the same path."
+          ],
+          "evidence": [
+            "URL: http://127.0.0.1:4173/confirmation?order=NL-61883420&fail=slow_payment",
+            "Step took 13340 ms, above the 8000 ms budget."
+          ]
+        }
+      ],
+      "traceRel": "traces/desktop.zip",
+      "cartTotalCents": 2520,
+      "checkoutTotalCents": 3262,
+      "shippingCents": 500,
+      "taxCents": 242,
+      "couponApplied": true
+    }
+  ],
+  "safety": {
+    "robotsRespected": true,
+    "robotsNotes": [
+      "Local fixture target: robots.txt is recorded but loopback audits are allowed.",
+      "Adapter for desktop: fixture"
+    ],
+    "paymentPolicy": "Only well-known test card numbers are submitted. Real cards are refused.",
+    "captchaPolicy": "CAPTCHA and bot-protection challenges stop the audit. No bypass is attempted."
+  },
+  "limitations": [
+    "Shopify and WooCommerce adapters are implemented from public storefront patterns and were not run against live merchant stores in this repository's verification.",
+    "The generic adapter uses heuristics and may miss custom checkout UIs.",
+    "Tax and shipping checks depend on amounts being visible in the page.",
+    "The Playwright runner cannot execute on Vercel serverless; use the CLI or Docker image."
+  ]
+}
