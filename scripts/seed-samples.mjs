@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -65,7 +65,6 @@ try {
     ]);
   }
 
-  await cp(join(samples, "healthy", "report.html"), join(samples, "index.html"));
   process.stdout.write("Sample reports written from real fixture audits.\n");
 } finally {
   fixture.kill("SIGTERM");

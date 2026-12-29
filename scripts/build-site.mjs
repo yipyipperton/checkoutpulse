@@ -1,10 +1,17 @@
-import { cp, mkdir, readdir, readFile, writeFile, stat } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  assertSampleLinksResolve,
+  listSampleRuns,
+  renderSampleList,
+  sampleReportHref,
+} from "./site-samples.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "site-dist");
 
+await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(join(root, "site"), out, { recursive: true });
 
@@ -24,16 +31,14 @@ try {
   // Screenshots are added after the first verified run.
 }
 
+const sampleNames = await listSampleRuns(join(out, "samples"));
 const indexPath = join(out, "index.html");
 let html = await readFile(indexPath, "utf8");
-const sampleNames = [];
-try {
-  for (const name of await readdir(join(out, "samples"))) {
-    sampleNames.push(name);
-  }
-} catch {
-  // no samples yet
+html = html.replace("<!--SAMPLE_LIST-->", renderSampleList(sampleNames));
+if (sampleNames.includes("healthy")) {
+  html = html.replace("/samples/healthy/report.html", sampleReportHref("healthy"));
+  html = html.replace('src="/samples/healthy/report"', `src="${sampleReportHref("healthy")}"`);
 }
-html = html.replace("<!--SAMPLE_LIST-->", sampleNames.map((n) => `<li><a href="/samples/${n}/report.html">${n}</a></li>`).join("\n"));
 await writeFile(indexPath, html);
-process.stdout.write(`Static site written to ${out}\n`);
+await assertSampleLinksResolve(out, html);
+process.stdout.write(`Static site written to ${out} with ${sampleNames.length} sample run(s)\n`);

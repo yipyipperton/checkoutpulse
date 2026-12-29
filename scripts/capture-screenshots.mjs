@@ -3,6 +3,7 @@ import { readFile, mkdir, copyFile } from "node:fs/promises";
 import { extname, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { resolveSiteFile } from "./site-samples.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const site = join(root, "site-dist");
@@ -20,9 +21,9 @@ const TYPES = {
 function serve() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    let path = url.pathname === "/" ? "/index.html" : url.pathname;
-    const abs = join(site, path);
+    const abs = await resolveSiteFile(site, url.pathname);
     try {
+      if (!abs) throw new Error("missing");
       const data = await readFile(abs);
       res.writeHead(200, { "content-type": TYPES[extname(abs)] ?? "application/octet-stream" });
       res.end(data);
@@ -61,13 +62,13 @@ const landingMobile = await shot(page, "http://127.0.0.1:4180/", join(docs, "lan
 const reportPage = await browser.newPage();
 const reportDesktop = await shot(
   reportPage,
-  "http://127.0.0.1:4180/samples/healthy/report.html",
+  "http://127.0.0.1:4180/samples/healthy/report",
   join(docs, "report-desktop.png"),
   { width: 1280, height: 800 },
 );
 const reportMobile = await shot(
   reportPage,
-  "http://127.0.0.1:4180/samples/price-mismatch/report.html",
+  "http://127.0.0.1:4180/samples/price-mismatch/report",
   join(docs, "report-mobile.png"),
   { width: 390, height: 844 },
 );
