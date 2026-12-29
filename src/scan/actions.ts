@@ -1,0 +1,137 @@
+import type { Page } from "playwright-core";
+import type { ScanPlatform } from "./types.js";
+
+async function firstVisible(page: Page, selectors: string[], timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const selector of selectors) {
+      const loc = page.locator(selector).first();
+      if (await loc.isVisible().catch(() => false)) return loc;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+  return undefined;
+}
+
+export async function selectVariant(page: Page, platform: ScanPlatform): Promise<void> {
+  if (platform === "fixture") {
+    const select = page.getByTestId("variant-select");
+    if (await select.isVisible().catch(() => false)) {
+      await select.selectOption("sand");
+    }
+    return;
+  }
+  const select = await firstVisible(page, [
+    "select[name='id']",
+    "variant-selects select",
+    "table.variations select",
+    "select[name^='attribute_']",
+    "form select",
+    "select[name*='variant' i]",
+  ]);
+  if (!select) return;
+  const tag = await select.evaluate((el) => el.tagName.toLowerCase());
+  if (tag === "select") {
+    const values = await select.locator("option").evaluateAll((opts) =>
+      opts.map((o) => (o as HTMLOptionElement).value).filter((v) => v && v !== ""),
+    );
+    if (values[0]) await select.selectOption(values[0]);
+    return;
+  }
+  await select.check().catch(() => undefined);
+}
+
+export async function clickAddToCart(page: Page, platform: ScanPlatform): Promise<void> {
+  const selectors =
+    platform === "fixture"
+      ? ["[data-testid='add-to-cart']"]
+      : [
+          "button[name='add']",
+          "button.single_add_to_cart_button",
+          "[data-testid='add-to-cart']",
+          "button:has-text('Add to cart')",
+          "button:has-text('Add to bag')",
+          "button:has-text('Add to basket')",
+          "input[value*='Add to cart' i]",
+        ];
+  const button = await firstVisible(page, selectors, 4000);
+  if (!button) throw new Error("Could not find an add-to-cart control.");
+  const before = await page.evaluate(() => document.body?.innerHTML ?? "");
+  const beforeUrl = page.url();
+  await button.click();
+  const changed = await Promise.race([
+    page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 5000 }).then(() => true).catch(() => false),
+    page
+      .waitForFunction((prev) => (document.body?.innerHTML ?? "") !== prev, before, { timeout: 5000 })
+      .then(() => true)
+      .catch(() => false),
+  ]);
+  if (!changed) {
+    throw new Error("Add to cart looked like a dead button: no navigation or DOM change.");
+  }
+  if (platform === "fixture") {
+    const status = await page.locator("#product-status").innerText({ timeout: 800 }).catch(() => "");
+    if (/could not|unavailable/i.test(status)) {
+      throw new Error(`Add to cart failed: ${status}`);
+    }
+  }
+}
+
+function withSearch(path: string, page: Page): string {
+  const current = new URL(page.url());
+  const next = new URL(path, current.origin);
+  if (current.search) next.search = current.search;
+  return next.toString();
+}
+
+export async function openCart(page: Page, origin: string, platform: ScanPlatform): Promise<void> {
+  if (platform === "fixture") {
+    if (!/\/cart/.test(page.url())) {
+      await page.goto(withSearch("/cart", page), { waitUntil: "domcontentloaded" });
+    }
+    await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 6000 });
+    return;
+  }
+  if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
+    const link = await firstVisible(page, ["a[href='/cart']", "a[href*='/cart']", "a:has-text('Cart')", "a:has-text('Bag')"]);
+    if (link) await link.click();
+    else await page.goto(new URL("/cart", origin).toString(), { waitUntil: "domcontentloaded" });
+  }
+  await page.waitForLoadState("domcontentloaded");
+}
+
+export async function openCheckout(page: Page, origin: string, platform: ScanPlatform): Promise<void> {
+  if (platform === "fixture") {
+    const button = page.getByTestId("checkout-button");
+    if (await button.isVisible().catch(() => false)) await button.click();
+    else await page.goto(withSearch("/checkout", page), { waitUntil: "domcontentloaded" });
+    await page.waitForURL(/\/checkout/, { timeout: 8000 });
+    await page.getByTestId("checkout-form").waitFor({ state: "visible", timeout: 6000 });
+    return;
+  }
+  const button = await firstVisible(page, [
+    "button[name='checkout']",
+    ".checkout-button",
+    "a.checkout-button",
+    "[data-testid='checkout-button']",
+    "button:has-text('Check out')",
+    "button:has-text('Checkout')",
+    "a:has-text('Checkout')",
+    "a:has-text('Check out')",
+    "a[href*='/checkout']",
+  ]);
+  if (button) await button.click();
+  else await page.goto(new URL("/checkout", origin).toString(), { waitUntil: "domcontentloaded" });
+  await page.waitForLoadState("domcontentloaded");
+  const reached =
+    /checkout/i.test(page.url()) ||
+    (await page.locator("form[action*='checkout'], #checkout, .woocommerce-checkout, [data-testid='checkout-form']").count()) > 0;
+  if (!reached) {
+    throw new Error("Checkout page was not reached.");
+  }
+}
+
+export async function checkoutLooksReached(page: Page): Promise<boolean> {
+  if (/checkout/i.test(page.url())) return true;
+  return (await page.locator("text=/contact|shipping|payment|checkout/i").count().catch(() => 0)) > 0;
+}

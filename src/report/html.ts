@@ -81,8 +81,9 @@ export function renderHtmlReport(report: AuditReport): string {
   <style>
     :root { --ink:#1c1917; --muted:#6b625b; --paper:#f7f3ee; --card:#fff; --line:#e7ddd2; --ok:#1f7a4d; --bad:#b42318; --warn:#b45309; --skip:#6b625b; }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: "IBM Plex Sans", "Segoe UI", sans-serif; background:var(--paper); color:var(--ink); }
+    body { margin:0; font-family: "IBM Plex Sans", "Segoe UI", sans-serif; background:var(--paper); color:var(--ink); overflow-wrap: anywhere; }
     main { width:min(980px, calc(100% - 24px)); margin: 0 auto; padding: 24px 0 64px; }
+    img { max-width: 100%; height: auto; }
     h1,h2,h3,h4 { font-family: "IBM Plex Serif", Georgia, serif; }
     .hero { background: var(--card); border:1px solid var(--line); border-radius: 18px; padding: 20px; }
     .pill { display:inline-block; padding: 2px 8px; border-radius: 999px; background:#eee; text-transform:uppercase; font-size:12px; letter-spacing:.04em; }

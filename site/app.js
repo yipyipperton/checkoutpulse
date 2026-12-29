@@ -11,3 +11,166 @@ if (list && frame) {
     link.classList.add("active");
   });
 }
+
+const form = document.getElementById("scan-form");
+const urlInput = document.getElementById("scan-url");
+const button = document.getElementById("scan-button");
+const progress = document.getElementById("scan-progress");
+const statusEl = document.getElementById("scan-status");
+const errorEl = document.getElementById("scan-error");
+const reportEl = document.getElementById("scan-report");
+
+const progressSteps = ["open", "product", "cart", "checkout"];
+let progressTimer = 0;
+
+function setProgress(index) {
+  if (!progress) return;
+  progress.hidden = false;
+  const items = progress.querySelectorAll("li");
+  items.forEach((item, i) => {
+    item.classList.toggle("active", i === index);
+    item.classList.toggle("done", i < index);
+  });
+}
+
+function startProgress() {
+  let index = 0;
+  setProgress(0);
+  progressTimer = window.setInterval(() => {
+    index = Math.min(index + 1, progressSteps.length - 1);
+    setProgress(index);
+  }, 4500);
+}
+
+function stopProgress(done) {
+  window.clearInterval(progressTimer);
+  if (done) setProgress(progressSteps.length);
+}
+
+function friendlyError(message) {
+  const text = String(message || "The scan could not finish.");
+  if (/bot protection|captcha/i.test(text)) return "Blocked by bot protection. CheckoutPulse does not bypass CAPTCHA or challenge pages.";
+  if (/robots\.txt/i.test(text)) return text;
+  if (/private|loopback|metadata|not allowed|resolves/i.test(text)) return "That address is blocked. Use a public http or https store URL.";
+  if (/too many scans|scanned recently/i.test(text)) return text;
+  if (/resolve/i.test(text)) return "That hostname could not be resolved. Check the URL and try again.";
+  return text;
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderReport(report) {
+  if (!reportEl) return;
+  const issues = Array.isArray(report.issues) ? report.issues : [];
+  const viewports = Array.isArray(report.viewports) ? report.viewports : [];
+  const stepsHtml = viewports
+    .map((viewport) => {
+      const steps = (viewport.steps || [])
+        .map((step) => {
+          const shot = step.screenshotJpeg
+            ? `<img src="${step.screenshotJpeg}" alt="${escapeHtml(step.name)} screenshot" />`
+            : "";
+          const error = step.error ? `<p class="step-error">${escapeHtml(step.error)}</p>` : "";
+          return `<li class="step ${escapeHtml(step.status)}">
+            <div>
+              <strong>${escapeHtml(step.name)}</strong>
+              <span>${escapeHtml(step.status)} · ${Number(step.durationMs) || 0} ms</span>
+              ${error}
+            </div>
+            ${shot}
+          </li>`;
+        })
+        .join("");
+      return `<section class="viewport-block">
+        <h3>${escapeHtml(viewport.viewport)} · ${viewport.width}×${viewport.height}</h3>
+        <p>Checkout reached: ${viewport.checkoutReached ? "yes" : "no"}</p>
+        <ol class="timeline">${steps}</ol>
+      </section>`;
+    })
+    .join("");
+
+  const issuesHtml =
+    issues.length === 0
+      ? "<p>No issues were recorded on the visited pages.</p>"
+      : issues
+          .map(
+            (issue) => `<article class="issue">
+              <h4>${escapeHtml(issue.message)}</h4>
+              <p><strong>Probable cause.</strong> ${escapeHtml(issue.probableCause)}</p>
+              <p><strong>Suggested fix.</strong> ${escapeHtml((issue.suggestedFix || []).join(" "))}</p>
+            </article>`,
+          )
+          .join("");
+
+  reportEl.hidden = false;
+  reportEl.innerHTML = `
+    <h3>Scan report</h3>
+    <p class="report-meta">${escapeHtml(report.status)} · ${escapeHtml(report.platform)} · checkout ${report.checkoutReached ? "reachable" : "not reached"} · stopped before checkout submit</p>
+    <p>${escapeHtml((report.notes || []).join(" "))}</p>
+    ${stepsHtml}
+    <h3>Issues</h3>
+    ${issuesHtml}
+    <p class="muted">${escapeHtml((report.limitations || []).join(" "))}</p>
+  `;
+}
+
+if (form && urlInput && button) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = urlInput.value.trim();
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = "";
+    }
+    if (reportEl) {
+      reportEl.hidden = true;
+      reportEl.innerHTML = "";
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Paste a full http or https store URL.";
+      }
+      return;
+    }
+
+    button.disabled = true;
+    if (statusEl) statusEl.textContent = "Scanning. This can take up to a minute.";
+    startProgress();
+
+    try {
+      const response = await fetch("/api/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "The scan could not finish.");
+      }
+      stopProgress(true);
+      if (statusEl) {
+        statusEl.textContent =
+          data.status === "blocked"
+            ? data.issues?.[0]?.message || "The scan stopped before checkout."
+            : "Scan finished. The public scan stopped on the checkout page.";
+      }
+      renderReport(data);
+    } catch (err) {
+      stopProgress(false);
+      if (statusEl) statusEl.textContent = "";
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = friendlyError(err instanceof Error ? err.message : err);
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+}

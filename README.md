@@ -4,7 +4,9 @@ Find out your checkout is broken before your customers do.
 
 CheckoutPulse is an open-source checkout stress-tester. A headless Chromium browser shops a store like a customer, checks every checkout step, and writes a report that shows exactly where checkout broke, with screenshots, timings, console errors, and failed requests.
 
-This repository is stage 1: on-demand audits. Stage 2 will add scheduled monitoring and alerts.
+The hosted site at [https://checkoutpulse.vercel.app](https://checkoutpulse.vercel.app) runs a public quick scan. Anyone can paste a store URL and get a report up to the checkout page. The full authorized checkout audit, including test payment, stays in the CLI and Docker runner.
+
+This repository is stage 1: on-demand audits and the hosted quick scan. Stage 2 will add scheduled monitoring, alerts, and an authorized full checkout audit on the website.
 
 ## Quick start
 
@@ -59,7 +61,32 @@ checkoutpulse ui [--port 4174]
 | `--out` | Report directory |
 | `--headed` | Show the browser |
 
-A tiny local UI is available with `checkoutpulse ui`. It starts audits and lists reports. The Playwright runner cannot run on Vercel serverless; use the CLI or Docker.
+A tiny local UI is available with `checkoutpulse ui`. It starts authorized audits and lists reports.
+
+## Hosted quick scan
+
+Open the live site, paste a store or product URL, and press Scan. The serverless function launches headless Chromium, then:
+
+1. Detects Shopify, WooCommerce, or a generic storefront.
+2. Finds a product and selects a variant when a control is present.
+3. Adds the item to the cart and opens the cart.
+4. Navigates to the checkout page and **stops**.
+
+The public scan does **not** type personal data, submit checkout forms, apply payment, or place orders. It records per-step pass or fail, timings, JavaScript console errors, failed and 4xx/5xx requests, dead buttons, broken images and links on visited pages, slow pages, mixed content, and whether checkout is reachable. Screenshots are compressed JPEGs in the JSON report.
+
+A full checkout audit with contact, shipping, coupon, and test payment requires store-owner authorization. That remains a CLI and Docker feature. The website explains this and does not fake a completed payment.
+
+### What the public endpoint will not do
+
+- Visit private, loopback, link-local, or metadata addresses.
+- Follow `file:` or other non-http schemes.
+- Ignore robots.txt disallows for the paths it visits.
+- Bypass a CAPTCHA or bot challenge. Those scans stop with “blocked by bot protection.”
+- Keep scanning forever. It caps pages visited and total time, and returns a partial report if the budget runs out.
+
+Rate limits are best-effort and in-memory: 6 scans per IP per 10 minutes, and a 45 second cooldown per store hostname. A recycled function instance forgets those counters.
+
+The scanner identifies itself as `CheckoutPulse/0.2 (+https://github.com/yipyipperton/checkoutpulse; public quick scan)`.
 
 ## Docker
 
@@ -107,14 +134,34 @@ Each audit writes:
 
 Sample reports in `samples/` were generated from real fixture runs.
 
-## Static site
+## Static site and Vercel
 
-The landing page and sample report viewer are static files. They deploy to Vercel with `vercel.json`.
+The landing page, sample report viewer, and scan form are static files. The scan itself is the Vercel function at `api/scan.ts`.
 
 ```bash
 npm run build
 npx serve site-dist
 ```
+
+Local scan against the fixture store:
+
+```bash
+npx tsx src/fixture/server.ts
+npm run build:site
+npm run scan:local
+```
+
+Then open `http://127.0.0.1:4175`. Loopback scanning is allowed only on this local server, never on Vercel.
+
+### Vercel deployment notes
+
+- `vercel.json` sets `maxDuration` to 60 seconds for `api/scan.ts`. The scanner aims to finish under that budget and returns a partial report on timeout.
+- The function uses `playwright-core` and `@sparticuz/chromium`. The compressed Chromium binary is about 70 MB unpacked and is meant to fit the standard 250 MB uncompressed function limit. `@sparticuz/chromium-min` is the fallback if a deploy exceeds that limit; it needs a hosted Chromium pack.
+- `includeFiles` keeps `node_modules/@sparticuz/chromium/**` in the function bundle.
+- Chromium needs more memory than a typical function. Set function memory to 1600 MB or more in the Vercel dashboard. Fluid compute does not take memory from `vercel.json`.
+- CI and local tests launch regular Playwright Chromium, not the Sparticuz binary.
+- Playwright 1.66.1 expects Chromium 161. `@sparticuz/chromium` 158.0.1 ships Chromium 158. That version gap must be checked on a real Vercel deploy. If launch fails, the next step is to align the two packages or switch to `@sparticuz/chromium-min` with a matching pack.
+- The response body limit on Vercel is 4.5 MB. Oversized reports drop screenshots and still return the rest of the findings.
 
 ## Architecture
 
@@ -126,8 +173,9 @@ npx serve site-dist
 
 ## Safety policy
 
-- Only test stores you own or are authorized to test.
-- Non-localhost targets require `--authorized` or `authorized: true`.
+- Only test stores you own or are authorized to test with the full CLI audit.
+- Non-localhost CLI targets require `--authorized` or `authorized: true`.
+- The public scan is limited to reaching checkout and never submits an order.
 - Private-network targets are blocked except the local fixture on loopback.
 - robots.txt is respected by default for non-fixture targets.
 - Requests are rate-limited.
@@ -150,11 +198,15 @@ Unit tests use Vitest. End-to-end tests use Playwright Test against the local fi
 - The generic adapter can miss custom checkouts.
 - Shipping and tax checks need visible amounts.
 - Docker was not run here if no daemon was available.
-- The Vercel site is static only.
+- The public scan stops at checkout and cannot prove that payment, tax, or shipping calculation works.
+- Generic storefronts can hide add-to-cart or checkout controls behind custom markup.
+- Shopify demo stores often disallow `/cart` and `/checkout` in robots.txt. The scan honors that and may stop before checkout.
+- In-memory rate limits are best-effort on serverless instances.
+- Real Vercel Chromium launch, function size, and memory still need a deploy check.
 
 ## Roadmap
 
-**Stage 2:** scheduled monitoring, stored history, and alerts when a previously healthy checkout step starts failing.
+**Stage 2:** store-owner authorization for a full checkout audit on the website, plus scheduled monitoring, stored history, and alerts when a previously healthy checkout step starts failing.
 
 ## License
 

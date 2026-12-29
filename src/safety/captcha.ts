@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Page } from "playwright-core";
 
 const CAPTCHA_SELECTORS = [
   "iframe[src*='recaptcha']",

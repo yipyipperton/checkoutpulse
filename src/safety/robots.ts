@@ -81,7 +81,7 @@ export async function checkRobots(
   try {
     const res = await fetchImpl(robotsUrl, {
       redirect: "follow",
-      headers: { "user-agent": "CheckoutPulse/0.1 (+https://github.com/yipyipperton/checkoutpulse)" },
+      headers: { "user-agent": "CheckoutPulse/0.2 (+https://github.com/yipyipperton/checkoutpulse; public quick scan)" },
     });
     if (res.status === 404) {
       notes.push("No robots.txt found (404). Continuing with default allow.");

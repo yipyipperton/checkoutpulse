@@ -26,5 +26,6 @@ Safety:
   Only well-known test cards are submitted.
   CAPTCHA or bot protection stops the run.
 
-The Playwright runner cannot execute on Vercel serverless. Use this CLI or the Docker image.
+The hosted site runs a public quick scan that stops at checkout.
+The full authorized checkout audit, including test payment, runs in this CLI or the Docker image.
 `;

@@ -3,40 +3,66 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>CheckoutPulse · Find checkout failures before customers do</title>
-  <meta name="description" content="CheckoutPulse shops a store like a customer, checks every checkout step, and reports exactly where checkout broke." />
+  <title>CheckoutPulse · Scan a store for checkout errors</title>
+  <meta name="description" content="Paste a store URL and CheckoutPulse runs a public quick scan up to the checkout page, then stops before any personal data or payment." />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="wrap">
     <header class="top">
       <a class="logo" href="/">CHECKOUTPULSE</a>
-      <a href="#reports">Sample reports</a>
+      <nav class="top-nav">
+        <a href="#scan">Scan</a>
+        <a href="#reports">Sample reports</a>
+      </nav>
     </header>
 
     <section class="hero">
-      <p>Open-source checkout stress-tester</p>
+      <p>Hosted checkout quick scan</p>
       <h1>Find out your checkout is broken before your customers do.</h1>
-      <p class="lede">A headless browser shops your store like a real customer, checks every checkout step, and produces a report with the exact step that failed and the evidence behind it.</p>
-      <div class="actions">
-        <a class="btn" href="#reports">View sample reports</a>
-        <a class="btn secondary" href="https://github.com/yipyipperton/checkoutpulse">GitHub</a>
-      </div>
+      <p class="lede">Paste a store or product URL. CheckoutPulse opens the store, finds a product, adds it to the cart, and stops on the checkout page. It never types personal data, submits a form, or places an order.</p>
+    </section>
+
+    <section id="scan" class="card scan-card">
+      <h2>Scan a store</h2>
+      <p>The public scan is non-intrusive. A full checkout audit with contact, shipping, coupon, and test payment stays in the CLI and Docker runner and requires store-owner authorization.</p>
+      <form id="scan-form" class="scan-form">
+        <label for="scan-url">Store or product URL</label>
+        <div class="scan-row">
+          <input id="scan-url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://your-store.example/products/mug" required />
+          <button class="btn" type="submit" id="scan-button">Scan</button>
+        </div>
+      </form>
+      <ol id="scan-progress" class="progress" hidden>
+        <li data-step="open">Opening store</li>
+        <li data-step="product">Finding a product</li>
+        <li data-step="cart">Adding to cart</li>
+        <li data-step="checkout">Opening checkout</li>
+      </ol>
+      <p id="scan-status" class="scan-status" role="status"></p>
+      <div id="scan-error" class="scan-error" hidden></div>
+      <div id="scan-report" class="scan-report" hidden></div>
     </section>
 
     <section class="grid">
       <article class="card">
-        <h3>Step-level evidence</h3>
-        <p>Land, variant, cart, coupon, shipping, tax, test payment, confirmation. Each step keeps timing, screenshots, console errors, and failed requests.</p>
+        <h3>Stops at checkout</h3>
+        <p>The hosted scan records each step, then stops. It does not fill contact details, apply coupons, or pay.</p>
       </article>
       <article class="card">
         <h3>Desktop and iPhone</h3>
-        <p>The same flow runs at 1280×800 and 390×844, so a mobile-only overlay or layout bug is not hidden by a desktop pass.</p>
+        <p>The scan tries 1280×800 first, then a 390×844 mobile pass if time remains, so a mobile-only layout bug is easier to catch.</p>
       </article>
       <article class="card">
         <h3>Safe by default</h3>
-        <p>Local fixture first. Non-localhost stores need explicit authorization. Test payments only. CAPTCHA stops the run.</p>
+        <p>Only http and https. Private and metadata addresses are blocked. robots.txt is honored. CAPTCHA stops the scan. There is no bypass.</p>
       </article>
+    </section>
+
+    <section class="card stage-two">
+      <h2>Full checkout audit</h2>
+      <p>Contact, shipping, coupon, and test payment checks need store-owner authorization. That is a stage 2 feature on this website. Until then, owners can run the authorized CLI or Docker audit. This page will not pretend a public scan completed a payment.</p>
+      <pre>node dist/cli/index.js audit --url https://your-store.example --authorized --coupon TESTCODE</pre>
     </section>
 
     <section id="reports" class="card">
@@ -51,8 +77,8 @@
     </section>
 
     <section class="card" style="margin-bottom: 28px">
-      <h2>Run the auditor locally</h2>
-      <p>The Playwright runner is a CLI and Docker tool. It cannot run on Vercel serverless. This site is a static landing page and report viewer.</p>
+      <h2>Run the full auditor locally</h2>
+      <p>The authorized CLI and Docker runner still perform the complete checkout test, including test payment, on stores you own.</p>
       <pre>npm install
 npx playwright install chromium
 npm run build
@@ -70,7 +96,7 @@ node dist/cli/index.js audit --url http://127.0.0.1:4173/products/aurora-mug --a
     </section>
 
     <footer>
-      <p>MIT licensed. Stage 2 will add scheduled monitoring and alerts. Only test stores you own or are authorized to test.</p>
+      <p>MIT licensed. The public scan stops at checkout. Only scan stores you are allowed to visit. A full checkout audit requires store-owner authorization.</p>
     </footer>
   </div>
   <script src="/app.js"></script>
