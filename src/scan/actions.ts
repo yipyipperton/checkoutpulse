@@ -115,7 +115,30 @@ function withSearch(path: string, page: Page): string {
   return next.toString();
 }
 
-export async function openCart(page: Page, origin: string, platform: ScanPlatform): Promise<void> {
+export async function shopifyCartItemCount(page: Page, origin: string): Promise<number | undefined> {
+  try {
+    const res = await page.request.get(new URL("/cart.js", origin).toString(), { timeout: 4000 });
+    if (!res.ok()) return undefined;
+    const data = (await res.json()) as { item_count?: number };
+    return typeof data.item_count === "number" ? data.item_count : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function cartDrawerVisible(page: Page): Promise<boolean> {
+  const drawer = page.locator(
+    "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i]",
+  );
+  return drawer.first().isVisible().catch(() => false);
+}
+
+export async function openCart(
+  page: Page,
+  origin: string,
+  platform: ScanPlatform,
+  options: { cartJsAllowed?: boolean; cartPageAllowed?: boolean } = {},
+): Promise<void> {
   if (platform === "fixture") {
     if (!/\/cart/.test(page.url())) {
       await page.goto(withSearch("/cart", page), { waitUntil: "domcontentloaded" });
@@ -123,10 +146,27 @@ export async function openCart(page: Page, origin: string, platform: ScanPlatfor
     await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
     return;
   }
+
+  if (platform === "shopify" && options.cartJsAllowed !== false) {
+    const count = await shopifyCartItemCount(page, origin);
+    if (count !== undefined && count > 0) return;
+  }
+
+  if (await cartDrawerVisible(page)) return;
+
+  if (options.cartPageAllowed === false) {
+    const count = await cartCount(page);
+    if (count && count > 0) return;
+    throw new Error(inconclusiveMessage("Cart page is disallowed by robots.txt and no cart count or drawer was visible."));
+  }
+
   if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
     const link = await firstVisible(page, ["a[href='/cart']", "a[href*='/cart']", "a:has-text('Cart')", "a:has-text('Bag')"]);
-    if (link) await link.click();
-    else await page.goto(new URL("/cart", origin).toString(), { waitUntil: "domcontentloaded" });
+    if (link) await link.click({ timeout: 2500 }).catch(() => undefined);
+    if (await cartDrawerVisible(page)) return;
+    if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
+      await page.goto(new URL("/cart", origin).toString(), { waitUntil: "domcontentloaded", timeout: 8000 });
+    }
   }
   await page.waitForLoadState("domcontentloaded");
 }

@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { hostIsSafeForScan } from "../safety/ssrf.js";
-import { partitionNetworkEvidence } from "./classify.js";
+import { isAccountOrAuthLink, type AbortLog } from "./abort-log.js";
+import { isBenignThirdPartyNoise, partitionNetworkEvidence } from "./classify.js";
 import type { ScanIssue, ScanStepId, ScanViewport } from "./types.js";
 
 let issueSeq = 0;
@@ -19,9 +20,10 @@ export async function inspectVisitedPage(
   stepId: ScanStepId,
   viewport: ScanViewport,
   allowLoopback = false,
+  abortLog?: AbortLog,
+  storeHost = "",
 ): Promise<ScanIssue[]> {
   const issues: ScanIssue[] = [];
-  const pageUrl = page.url();
 
   const brokenImages = await page
     .evaluate(() =>
@@ -31,17 +33,20 @@ export async function inspectVisitedPage(
         .slice(0, 8),
     )
     .catch(() => [] as string[]);
-  if (brokenImages.length > 0) {
+  const realBroken = brokenImages.filter(
+    (src) => !abortLog?.has(src) && !(storeHost && isBenignThirdPartyNoise(src, storeHost)),
+  );
+  if (realBroken.length > 0) {
     issues.push(
       issue({
         check: "broken_image",
         severity: "warning",
         stepId,
         viewport,
-        message: `${brokenImages.length} image(s) on this page appear broken.`,
+        message: `${realBroken.length} image(s) on this page appear broken.`,
         probableCause: "The image URL may be missing, blocked, or returning an error. This is a likely cause, not a confirmed one.",
         suggestedFix: ["Open the image URL directly.", "Check CDN and theme asset paths."],
-        evidence: brokenImages,
+        evidence: realBroken,
       }),
     );
   }
@@ -81,13 +86,13 @@ export async function inspectVisitedPage(
         if (!href.startsWith(location.origin) || seen.has(href)) continue;
         seen.add(href);
         hrefs.push(href);
-        if (hrefs.length >= 3) break;
+        if (hrefs.length >= 8) break;
       }
       return hrefs;
     })
     .catch(() => [] as string[]);
 
-  for (const href of sampleLinks) {
+  for (const href of sampleLinks.filter((item) => !isAccountOrAuthLink(item)).slice(0, 3)) {
     try {
       const link = new URL(href);
       if (!(await hostIsSafeForScan(link.hostname, allowLoopback))) continue;
@@ -114,7 +119,6 @@ export async function inspectVisitedPage(
     }
   }
 
-  void pageUrl;
   return issues;
 }
 
@@ -127,11 +131,13 @@ export function networkIssues(
   durationMs: number,
   slowMs: number,
   storeHost = "",
+  abortLog?: AbortLog,
 ): ScanIssue[] {
   const issues: ScanIssue[] = [];
-  const consoleSplit = partitionNetworkEvidence(consoleErrors, storeHost);
-  const httpSplit = partitionNetworkEvidence(httpErrors, storeHost);
-  const failedSplit = partitionNetworkEvidence(failedRequests, storeHost);
+  const clean = (entries: string[]) => entries.filter((entry) => !abortLog?.matchesText(entry));
+  const consoleSplit = partitionNetworkEvidence(clean(consoleErrors), storeHost);
+  const httpSplit = partitionNetworkEvidence(clean(httpErrors), storeHost);
+  const failedSplit = partitionNetworkEvidence(clean(failedRequests), storeHost);
   if (consoleSplit.firstParty.length > 0) {
     issues.push(
       issue({
@@ -183,7 +189,7 @@ export function networkIssues(
         stepId,
         viewport,
         message: `${noise.length} third-party request or console message(s) looked like normal storefront noise.`,
-        probableCause: "Embedded apps such as Shop Pay often produce CSP or 403 messages that shoppers do not see as checkout failures.",
+        probableCause: "Tracking pixels and embedded apps often produce CSP or 403 messages that shoppers do not see as checkout failures.",
         suggestedFix: ["Ignore these unless the same error appears on the store's own domain."],
         evidence: noise.slice(0, 8),
       }),
@@ -204,6 +210,82 @@ export function networkIssues(
     );
   }
   return issues;
+}
+
+function checkLabel(check: string): string {
+  const labels: Record<string, string> = {
+    js_error: "JavaScript error",
+    failed_request: "Failed request",
+    http_error: "HTTP error",
+    broken_image: "Broken image",
+    broken_link: "Broken link",
+    mixed_content: "Mixed content",
+    slow_page: "Slow page",
+    third_party_noise: "Third-party noise",
+    bot_protection: "Bot protection",
+    robots_disallow: "Robots disallow",
+    inconclusive: "Inconclusive step",
+  };
+  return labels[check] ?? check.replaceAll("_", " ");
+}
+
+function issueWeight(item: ScanIssue): { total: number; steps: Map<string, number> } {
+  const grouped = item.message.match(/appeared (\d+) time/);
+  const detail = item.message.match(/\(([^)]+)\)\s*$/);
+  if (grouped) {
+    const steps = new Map<string, number>();
+    if (detail) {
+      for (const part of detail[1]!.split(",")) {
+        const match = part.trim().match(/^([a-z_]+):(\d+)$/);
+        if (match) steps.set(match[1]!, Number(match[2]));
+      }
+    }
+    if (steps.size === 0) steps.set(item.stepId, Number(grouped[1]));
+    return { total: Number(grouped[1]), steps };
+  }
+  const leading = item.message.match(/^(\d+)/);
+  const total = leading ? Number(leading[1]) : 1;
+  return { total, steps: new Map([[item.stepId, total]]) };
+}
+
+export function dedupeIssues(issues: ScanIssue[]): ScanIssue[] {
+  const groups = new Map<string, ScanIssue[]>();
+  for (const item of issues) {
+    const key = `${item.check}|${item.severity}`;
+    const list = groups.get(key) ?? [];
+    list.push(item);
+    groups.set(key, list);
+  }
+  const severityRank = { error: 0, warning: 1, info: 2 };
+  return [...groups.values()]
+    .map((group) => {
+      const first = group[0]!;
+      const stepCounts = new Map<string, number>();
+      const evidence: string[] = [];
+      let total = 0;
+      for (const item of group) {
+        const weight = issueWeight(item);
+        total += weight.total;
+        for (const [step, count] of weight.steps) {
+          stepCounts.set(step, (stepCounts.get(step) ?? 0) + count);
+        }
+        for (const sample of item.evidence) {
+          if (!evidence.includes(sample) && evidence.length < 3) evidence.push(sample);
+        }
+      }
+      const counts = [...stepCounts.entries()].map(([step, count]) => `${step}:${count}`).join(", ");
+      return issue({
+        check: first.check,
+        severity: first.severity,
+        stepId: first.stepId,
+        viewport: group.every((item) => item.viewport === first.viewport) ? first.viewport : "all",
+        message: `${checkLabel(first.check)} appeared ${total} time(s) (${counts}).`,
+        probableCause: first.probableCause,
+        suggestedFix: first.suggestedFix,
+        evidence,
+      });
+    })
+    .sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
 }
 
 export function blockedIssue(message: string, viewport: ScanViewport | "all"): ScanIssue {

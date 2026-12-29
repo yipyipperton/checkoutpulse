@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { AbortLog, isAccountOrAuthLink, isFailedToLoadResource } from "../../src/scan/abort-log.js";
 import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence } from "../../src/scan/classify.js";
 import { platformFromSignals } from "../../src/scan/detect.js";
+import { dedupeIssues, networkIssues } from "../../src/scan/inspect.js";
+import { createLaunchGate } from "../../src/scan/launch.js";
 import { pickShopifyProduct, pickWooProduct } from "../../src/scan/products.js";
 import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
 import { overallScanStatus, shapeScanReport } from "../../src/scan/runner.js";
-import type { QuickScanReport } from "../../src/scan/types.js";
+import type { QuickScanReport, ScanIssue } from "../../src/scan/types.js";
 import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
 
@@ -57,6 +60,8 @@ describe("third-party noise and step outcomes", () => {
   it("downgrades shop.app CSP and 403 noise", () => {
     expect(isBenignThirdPartyNoise("403 https://shop.app/pay/session", "www.allbirds.com")).toBe(true);
     expect(isBenignThirdPartyNoise("Refused to frame https://shop.app because of CSP", "www.allbirds.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("GET https://bat.bing.net/action/0 403", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("GET https://www.google-analytics.com/g/collect 204", "www.brooklinen.com")).toBe(true);
     const split = partitionNetworkEvidence(
       ["500 https://www.allbirds.com/cart.js", "403 https://shop.app/checkouts"],
       "www.allbirds.com",
@@ -72,6 +77,83 @@ describe("third-party noise and step outcomes", () => {
     expect(classifyStepError("Add to cart failed: Could not add to cart.")).toBe("failed");
     expect(overallScanStatus({ blocked: false, failed: false, stopped: true, inconclusive: false, timedOut: false })).toBe("stopped");
     expect(overallScanStatus({ blocked: false, failed: false, stopped: false, inconclusive: true, timedOut: false })).toBe("inconclusive");
+  });
+});
+
+describe("self-inflicted blocking and report cleanup", () => {
+  it("ignores aborted resources, Failed to load resource messages, and auth links", () => {
+    const abortLog = new AbortLog();
+    abortLog.record("https://www.brooklinen.com/fonts/brand.woff2");
+    abortLog.record("https://cdn.cookielaw.org/logos/logo.png");
+    expect(abortLog.has("https://www.brooklinen.com/fonts/brand.woff2")).toBe(true);
+    expect(isFailedToLoadResource("Failed to load resource: net::ERR_FAILED")).toBe(true);
+    expect(isAccountOrAuthLink("https://www.allbirds.com/customer_authentication/redirect")).toBe(true);
+    expect(isAccountOrAuthLink("https://www.allbirds.com/products/wool-runner")).toBe(false);
+
+    const issues = networkIssues(
+      "open_store",
+      "desktop",
+      ["Uncaught TypeError: boom"],
+      [],
+      ["GET https://www.brooklinen.com/fonts/brand.woff2 net::ERR_FAILED", "GET https://www.brooklinen.com/cart.js net::ERR_FAILED"],
+      1200,
+      6000,
+      "www.brooklinen.com",
+      abortLog,
+    );
+    expect(issues.some((issue) => issue.check === "js_error")).toBe(true);
+    expect(issues.find((issue) => issue.check === "failed_request")?.evidence).toEqual([
+      "GET https://www.brooklinen.com/cart.js net::ERR_FAILED",
+    ]);
+  });
+
+  it("groups repeated issues and keeps the top sample evidence", () => {
+    const issues: ScanIssue[] = [
+      {
+        id: "s1",
+        check: "js_error",
+        severity: "error",
+        stepId: "open_store",
+        viewport: "desktop",
+        message: "one",
+        probableCause: "cause",
+        suggestedFix: ["fix"],
+        evidence: ["boom-a"],
+      },
+      {
+        id: "s2",
+        check: "js_error",
+        severity: "error",
+        stepId: "find_product",
+        viewport: "desktop",
+        message: "two",
+        probableCause: "cause",
+        suggestedFix: ["fix"],
+        evidence: ["boom-b", "boom-c", "boom-d"],
+      },
+    ];
+    const grouped = dedupeIssues(issues);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]?.message).toMatch(/2 time/);
+    expect(grouped[0]?.message).toMatch(/open_store:1/);
+    expect(grouped[0]?.evidence).toEqual(["boom-a", "boom-b", "boom-c"]);
+  });
+});
+
+describe("concurrent browser launch", () => {
+  it("shares one in-flight launch and retries ETXTBSY once", async () => {
+    let launches = 0;
+    const fakeBrowser = { isConnected: () => true } as never;
+    const gate = createLaunchGate(async () => {
+      launches += 1;
+      if (launches === 1) throw new Error("browserType.launch: spawn ETXTBSY");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return fakeBrowser;
+    });
+    const [first, second] = await Promise.all([gate.getBrowser(), gate.getBrowser()]);
+    expect(first).toBe(fakeBrowser);
+    expect(second).toBe(fakeBrowser);
+    expect(launches).toBe(2);
   });
 });
 

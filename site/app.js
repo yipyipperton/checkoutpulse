@@ -110,6 +110,7 @@ function renderReport(report) {
               <h4>${escapeHtml(issue.message)}</h4>
               <p><strong>Probable cause.</strong> ${escapeHtml(issue.probableCause)}</p>
               <p><strong>Suggested fix.</strong> ${escapeHtml((issue.suggestedFix || []).join(" "))}</p>
+              ${(issue.evidence || []).length ? `<ul>${(issue.evidence || []).slice(0, 3).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}
             </article>`,
           )
           .join("");

@@ -1,11 +1,12 @@
 export const SCAN_USER_AGENT =
   "CheckoutPulse/0.2 (+https://github.com/yipyipperton/checkoutpulse; public quick scan)";
 
-export const SCAN_MAX_PAGES = 8;
-export const SCAN_TOTAL_BUDGET_MS = 42_000;
-export const SCAN_STEP_TIMEOUT_MS = 5_000;
+export const SCAN_MAX_PAGES = 12;
+export const SCAN_TOTAL_BUDGET_MS = 50_000;
+export const SCAN_STEP_TIMEOUT_MS = 8_000;
+export const SCAN_NAV_TIMEOUT_MS = 12_000;
 export const SCAN_SLOW_PAGE_MS = 6_000;
-export const SCAN_MOBILE_RESERVE_MS = 12_000;
+export const SCAN_MOBILE_RESERVE_MS = 16_000;
 
 /** Future policy hook. The public scan currently always honors robots.txt. */
 export type RobotsPolicy = "honor";

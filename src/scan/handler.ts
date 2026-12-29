@@ -1,4 +1,5 @@
 import { assertPublicScanUrl } from "../safety/ssrf.js";
+import { releaseScanSlot, tryAcquireScanSlot } from "./launch.js";
 import { checkRateLimit, clientIp } from "./ratelimit.js";
 import { runQuickScan, shapeScanReport } from "./runner.js";
 
@@ -53,6 +54,10 @@ export async function handleScanRequest(request: Request, options: ScanHandlerOp
     return json({ error: limited.reason }, 429, { "retry-after": String(limited.retryAfterSec) });
   }
 
+  if (!tryAcquireScanSlot()) {
+    return json({ error: "The scanner is busy. Retry in a few seconds." }, 429, { "retry-after": "5" });
+  }
+
   try {
     const report = shapeScanReport(
       await runQuickScan({
@@ -77,5 +82,7 @@ export async function handleScanRequest(request: Request, options: ScanHandlerOp
       },
       500,
     );
+  } finally {
+    releaseScanSlot();
   }
 }

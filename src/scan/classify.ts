@@ -6,8 +6,19 @@ const BENIGN_THIRD_PARTY = [
   /cdn\.shopify\.com\/shopifycloud\/shop-js/i,
   /googletagmanager\.com/i,
   /google-analytics\.com/i,
+  /analytics\.google\.com/i,
   /facebook\.net/i,
+  /facebook\.com\/tr/i,
   /hotjar\.com/i,
+  /tiktok\.com/i,
+  /bing\.net/i,
+  /bat\.bing\.com/i,
+  /doubleclick\.net/i,
+  /googlesyndication\.com/i,
+  /cookielaw\.org/i,
+  /onetrust\.com/i,
+  /segment\.com/i,
+  /klaviyo\.com/i,
 ];
 
 export function hostnameOf(value: string): string | undefined {

@@ -72,7 +72,7 @@ Open the live site, paste a store or product URL, and press Scan. The serverless
 3. Adds the item to the cart and opens the cart.
 4. Navigates to the checkout page and **stops**.
 
-The public scan does **not** type personal data, submit checkout forms, apply payment, or place orders. It records per-step pass or fail, timings, JavaScript console errors, failed and 4xx/5xx requests, dead buttons, broken images and links on visited pages, slow pages, mixed content, and whether checkout is reachable. Screenshots are compressed JPEGs in the JSON report.
+The public scan does **not** type personal data, submit checkout forms, apply payment, or place orders. It records per-step pass or fail, timings, JavaScript console errors, failed and 4xx/5xx requests, dead buttons, broken images and links on visited pages, slow pages, mixed content, and whether checkout is reachable. Screenshots are compressed JPEGs in the JSON report. Resources the scanner itself blocks, such as fonts, media, and third-party tracking images, are left out of the issue list. Repeated findings are grouped by check, with per-step counts and up to three sample messages. Account and login links are skipped in the broken-link check.
 
 A full checkout audit with contact, shipping, coupon, and test payment requires store-owner authorization. That remains a CLI and Docker feature. The website explains this and does not fake a completed payment.
 
@@ -83,6 +83,7 @@ A full checkout audit with contact, shipping, coupon, and test payment requires 
 - Ignore robots.txt disallows for the paths it visits. If `/cart` or `/checkout` is disallowed, the scan still checks the homepage, product, variant, and add-to-cart steps, then stops with an informational robots outcome.
 - Bypass a CAPTCHA or bot challenge. Those scans stop with “blocked by bot protection.”
 - Keep scanning forever. It caps pages visited and total time, and returns a partial report if the budget runs out.
+- Run two scans at once on the same warm instance. A second request gets HTTP 429 and a short “busy, retry” message.
 
 Rate limits are best-effort and in-memory: 6 scans per IP per 10 minutes, and a 45 second cooldown per store hostname. A recycled function instance forgets those counters.
 
@@ -155,7 +156,7 @@ Then open `http://127.0.0.1:4175`. Loopback scanning is allowed only on this loc
 
 ### Vercel deployment notes
 
-- `vercel.json` sets `maxDuration` to 60 seconds for `api/scan.ts`. The scanner aims to finish under that budget and returns a partial report on timeout.
+- `vercel.json` sets `maxDuration` to 60 seconds for `api/scan.ts`. The scanner aims to finish under that budget, reserves time for a mobile homepage and product pass, and returns a partial report on timeout.
 - The function uses `playwright-core` and `@sparticuz/chromium`. The compressed Chromium binary is about 70 MB unpacked and is meant to fit the standard 250 MB uncompressed function limit. `@sparticuz/chromium-min` is the fallback if a deploy exceeds that limit; it needs a hosted Chromium pack.
 - `includeFiles` keeps `node_modules/@sparticuz/chromium/**` in the function bundle.
 - Chromium needs more memory than a typical function. Set function memory to 1600 MB or more in the Vercel dashboard. Fluid compute does not take memory from `vercel.json`.
