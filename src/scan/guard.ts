@@ -1,10 +1,17 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { hostIsSafeForScan } from "../safety/ssrf.js";
 
-export async function attachSsrfGuard(context: BrowserContext, allowLoopback: boolean): Promise<void> {
+const ALLOWED_IMAGE_HOST = /(^|\.)shopify\.com$|(^|\.)shopifycdn\.com$|(^|\.)myshopify\.com$/i;
+
+export async function attachSsrfGuard(
+  context: BrowserContext,
+  allowLoopback: boolean,
+  storeHost?: string,
+): Promise<void> {
   await context.route("**/*", async (route) => {
     try {
-      const url = new URL(route.request().url());
+      const request = route.request();
+      const url = new URL(request.url());
       if (url.protocol !== "http:" && url.protocol !== "https:") {
         await route.abort();
         return;
@@ -13,6 +20,19 @@ export async function attachSsrfGuard(context: BrowserContext, allowLoopback: bo
       if (!safe) {
         await route.abort();
         return;
+      }
+      const type = request.resourceType();
+      if (type === "media" || type === "font") {
+        await route.abort();
+        return;
+      }
+      if (type === "image" && storeHost) {
+        const host = url.hostname.toLowerCase();
+        const firstParty = host === storeHost || host.endsWith(`.${storeHost}`) || storeHost.endsWith(`.${host}`);
+        if (!firstParty && !ALLOWED_IMAGE_HOST.test(host)) {
+          await route.abort();
+          return;
+        }
       }
       await route.continue();
     } catch {

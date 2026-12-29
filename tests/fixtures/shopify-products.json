@@ -1,0 +1,42 @@
+{
+  "products": [
+    {
+      "title": "Digital Gift Card",
+      "handle": "digital-gift-cards",
+      "product_type": "Gift Card",
+      "tags": ["gift card"],
+      "variants": [{ "id": 11, "available": true, "price": "25.00", "requires_shipping": false }]
+    },
+    {
+      "title": "Sold Out Socks",
+      "handle": "sold-out-socks",
+      "product_type": "Socks",
+      "tags": [],
+      "variants": [{ "id": 22, "available": false, "price": "12.00", "requires_shipping": true }]
+    },
+    {
+      "title": "Free Sample",
+      "handle": "free-sample",
+      "product_type": "Sample",
+      "tags": [],
+      "variants": [{ "id": 33, "available": true, "price": "0.00", "requires_shipping": true }]
+    },
+    {
+      "title": "Monthly Coffee Subscription",
+      "handle": "coffee-subscription",
+      "product_type": "Subscription",
+      "tags": ["subscription"],
+      "variants": [{ "id": 44, "available": true, "price": "18.00", "requires_shipping": true }]
+    },
+    {
+      "title": "Wool Runner",
+      "handle": "wool-runner",
+      "product_type": "Shoes",
+      "tags": ["shoes"],
+      "variants": [
+        { "id": 54, "available": false, "price": "98.00", "requires_shipping": true, "title": "8" },
+        { "id": 55, "available": true, "price": "98.00", "requires_shipping": true, "title": "9" }
+      ]
+    }
+  ]
+}

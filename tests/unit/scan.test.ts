@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence } from "../../src/scan/classify.js";
 import { platformFromSignals } from "../../src/scan/detect.js";
+import { pickShopifyProduct, pickWooProduct } from "../../src/scan/products.js";
 import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
-import { shapeScanReport } from "../../src/scan/runner.js";
+import { overallScanStatus, shapeScanReport } from "../../src/scan/runner.js";
 import type { QuickScanReport } from "../../src/scan/types.js";
+import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
 
 describe("platform detection", () => {
@@ -15,12 +19,59 @@ describe("platform detection", () => {
   });
 });
 
+describe("product selection", () => {
+  it("skips Shopify gift cards, sold-out, free, and subscription products", () => {
+    const catalog = JSON.parse(readFileSync(new URL("../fixtures/shopify-products.json", import.meta.url), "utf8")) as {
+      products: Parameters<typeof pickShopifyProduct>[0];
+    };
+    const picked = pickShopifyProduct(catalog.products);
+    expect(picked?.handle).toBe("wool-runner");
+    expect(picked?.variantId).toBe(55);
+  });
+
+  it("prefers a simple in-stock WooCommerce product", () => {
+    const picked = pickWooProduct([
+      { name: "Gift Card", permalink: "https://woo.example/product/gift-card", type: "simple", is_in_stock: true, is_purchasable: true, prices: { price: "2500" } },
+      { name: "Variable Hoodie", permalink: "https://woo.example/product/hoodie", type: "variable", is_in_stock: true, is_purchasable: true, prices: { price: "4000" } },
+      { name: "Ceramic Mug", permalink: "https://woo.example/product/mug", type: "simple", is_in_stock: true, is_purchasable: true, prices: { price: "1800" } },
+    ]);
+    expect(picked?.url).toContain("/mug");
+  });
+});
+
 describe("scan robots handling", () => {
   it("blocks checkout when robots.txt disallows it", () => {
     const { rules } = parseRobots("User-agent: *\nDisallow: /checkout\nDisallow: /cart\n");
     expect(pathAllowed("/products/mug", rules)).toBe(true);
     expect(pathAllowed("/cart", rules)).toBe(false);
     expect(pathAllowed("/checkout", rules)).toBe(false);
+  });
+
+  it("uses an informational robots stop message", () => {
+    expect(ROBOTS_CART_STOP_MESSAGE).toMatch(/Stopped at the cart/);
+    expect(ROBOTS_CART_STOP_MESSAGE).toMatch(/CLI/);
+  });
+});
+
+describe("third-party noise and step outcomes", () => {
+  it("downgrades shop.app CSP and 403 noise", () => {
+    expect(isBenignThirdPartyNoise("403 https://shop.app/pay/session", "www.allbirds.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("Refused to frame https://shop.app because of CSP", "www.allbirds.com")).toBe(true);
+    const split = partitionNetworkEvidence(
+      ["500 https://www.allbirds.com/cart.js", "403 https://shop.app/checkouts"],
+      "www.allbirds.com",
+    );
+    expect(split.firstParty).toEqual(["500 https://www.allbirds.com/cart.js"]);
+    expect(split.thirdPartyNoise).toEqual(["403 https://shop.app/checkouts"]);
+  });
+
+  it("treats missing controls and timeouts as inconclusive, and store errors as failures", () => {
+    expect(classifyStepError("CheckoutPulse couldn't complete this step. Could not find an add-to-cart control.")).toBe("inconclusive");
+    expect(classifyStepError("CheckoutPulse couldn't complete this step. Step timed out after 5000 ms.")).toBe("inconclusive");
+    expect(classifyStepError("Add to cart looked like a dead button: no navigation, cart count, or DOM change.")).toBe("failed");
+    expect(classifyStepError("Add to cart failed: Could not add to cart.")).toBe("failed");
+    expect(overallScanStatus({ blocked: false, failed: false, stopped: true, inconclusive: false, timedOut: false })).toBe("stopped");
+    expect(overallScanStatus({ blocked: false, failed: false, stopped: false, inconclusive: true, timedOut: false })).toBe("inconclusive");
   });
 });
 

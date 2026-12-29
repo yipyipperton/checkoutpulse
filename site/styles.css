@@ -96,7 +96,9 @@ footer { padding: 24px 0 48px; color: var(--muted); }
 .timeline .step span { display: block; color: var(--muted); }
 .timeline .step img { width: 100%; border-radius: 10px; border: 1px solid var(--line); }
 .timeline .failed, .timeline .blocked { border-color: #e2b2a4; }
+.timeline .inconclusive, .timeline .stopped { border-color: #d8c39a; }
 .step-error { color: #7a2d18; }
+.timeline .inconclusive .step-error, .timeline .stopped .step-error { color: #6d645c; }
 .issue { padding: 12px 0; border-top: 1px solid var(--line); }
 .issue h4 { margin: 0 0 8px; }
 .stage-two { margin-bottom: 28px; }

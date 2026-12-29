@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { hostIsSafeForScan } from "../safety/ssrf.js";
+import { partitionNetworkEvidence } from "./classify.js";
 import type { ScanIssue, ScanStepId, ScanViewport } from "./types.js";
 
 let issueSeq = 0;
@@ -80,7 +81,7 @@ export async function inspectVisitedPage(
         if (!href.startsWith(location.origin) || seen.has(href)) continue;
         seen.add(href);
         hrefs.push(href);
-        if (hrefs.length >= 6) break;
+        if (hrefs.length >= 3) break;
       }
       return hrefs;
     })
@@ -90,9 +91,9 @@ export async function inspectVisitedPage(
     try {
       const link = new URL(href);
       if (!(await hostIsSafeForScan(link.hostname, allowLoopback))) continue;
-      let res = await page.request.fetch(href, { method: "HEAD", timeout: 4000, maxRedirects: 3 });
+      let res = await page.request.fetch(href, { method: "HEAD", timeout: 1500, maxRedirects: 3 });
       if (res.status() === 405 || res.status() === 404 || res.status() === 501) {
-        res = await page.request.fetch(href, { method: "GET", timeout: 4000, maxRedirects: 3 });
+        res = await page.request.fetch(href, { method: "GET", timeout: 1500, maxRedirects: 3 });
       }
       if (res.status() >= 400) {
         issues.push(
@@ -125,47 +126,66 @@ export function networkIssues(
   failedRequests: string[],
   durationMs: number,
   slowMs: number,
+  storeHost = "",
 ): ScanIssue[] {
   const issues: ScanIssue[] = [];
-  if (consoleErrors.length > 0) {
+  const consoleSplit = partitionNetworkEvidence(consoleErrors, storeHost);
+  const httpSplit = partitionNetworkEvidence(httpErrors, storeHost);
+  const failedSplit = partitionNetworkEvidence(failedRequests, storeHost);
+  if (consoleSplit.firstParty.length > 0) {
     issues.push(
       issue({
         check: "js_error",
         severity: "error",
         stepId,
         viewport,
-        message: `${consoleErrors.length} JavaScript error(s) appeared during this step.`,
+        message: `${consoleSplit.firstParty.length} JavaScript error(s) appeared during this step.`,
         probableCause: "A storefront or app script may have thrown. Checkout controls can fail after an uncaught error.",
         suggestedFix: ["Reproduce the same page with DevTools open.", "Check recent theme or app changes."],
-        evidence: consoleErrors.slice(0, 6),
+        evidence: consoleSplit.firstParty.slice(0, 6),
       }),
     );
   }
-  if (httpErrors.length > 0) {
+  if (httpSplit.firstParty.length > 0) {
     issues.push(
       issue({
         check: "http_error",
         severity: "error",
         stepId,
         viewport,
-        message: `${httpErrors.length} HTTP error response(s) were recorded.`,
+        message: `${httpSplit.firstParty.length} HTTP error response(s) were recorded.`,
         probableCause: "A cart, asset, or checkout request may be failing. The exact service is not confirmed from the status alone.",
         suggestedFix: ["Inspect the failing URL and status.", "Check server logs for that route."],
-        evidence: httpErrors.slice(0, 8),
+        evidence: httpSplit.firstParty.slice(0, 8),
       }),
     );
   }
-  if (failedRequests.length > 0) {
+  if (failedSplit.firstParty.length > 0) {
     issues.push(
       issue({
         check: "failed_request",
         severity: "warning",
         stepId,
         viewport,
-        message: `${failedRequests.length} request(s) failed before a response arrived.`,
+        message: `${failedSplit.firstParty.length} request(s) failed before a response arrived.`,
         probableCause: "The request may have timed out, been blocked, or been aborted during navigation.",
         suggestedFix: ["Retry the scan.", "Check third-party scripts and firewall rules."],
-        evidence: failedRequests.slice(0, 8),
+        evidence: failedSplit.firstParty.slice(0, 8),
+      }),
+    );
+  }
+  const noise = [...consoleSplit.thirdPartyNoise, ...httpSplit.thirdPartyNoise, ...failedSplit.thirdPartyNoise];
+  if (noise.length > 0) {
+    issues.push(
+      issue({
+        check: "third_party_noise",
+        severity: "info",
+        stepId,
+        viewport,
+        message: `${noise.length} third-party request or console message(s) looked like normal storefront noise.`,
+        probableCause: "Embedded apps such as Shop Pay often produce CSP or 403 messages that shoppers do not see as checkout failures.",
+        suggestedFix: ["Ignore these unless the same error appears on the store's own domain."],
+        evidence: noise.slice(0, 8),
       }),
     );
   }
@@ -195,6 +215,32 @@ export function blockedIssue(message: string, viewport: ScanViewport | "all"): S
     message,
     probableCause: "The store presented a CAPTCHA or bot challenge. CheckoutPulse does not bypass those checks.",
     suggestedFix: ["Open the store in a normal browser.", "If you own the store, use the authorized CLI audit on a staging environment."],
+    evidence: [message],
+  });
+}
+
+export function robotsStopIssue(message: string, viewport: ScanViewport | "all"): ScanIssue {
+  return issue({
+    check: "robots_disallow",
+    severity: "info",
+    stepId: "scan",
+    viewport,
+    message,
+    probableCause: "The store's robots.txt asks automated tools not to visit the cart or checkout. This is an informational stop, not a store failure.",
+    suggestedFix: ["Store owners can run the full checkout audit with the CLI.", "A later policy option may change how cart and checkout paths are handled."],
+    evidence: [message],
+  });
+}
+
+export function inconclusiveIssue(message: string, stepId: ScanStepId, viewport: ScanViewport): ScanIssue {
+  return issue({
+    check: "inconclusive",
+    severity: "info",
+    stepId,
+    viewport,
+    message,
+    probableCause: "CheckoutPulse could not finish this step. That is a scanner limit or an unrecognized control, not a confirmed store failure.",
+    suggestedFix: ["Open the same page in a normal browser.", "If you own the store, run the authorized CLI audit."],
     evidence: [message],
   });
 }

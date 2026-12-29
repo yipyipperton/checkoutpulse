@@ -1,16 +1,27 @@
 import type { Page } from "playwright-core";
+import { inconclusiveMessage } from "./classify.js";
 import type { ScanPlatform } from "./types.js";
 
-async function firstVisible(page: Page, selectors: string[], timeoutMs = 2500) {
+async function firstVisible(page: Page, selectors: string[], timeoutMs = 1800) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     for (const selector of selectors) {
       const loc = page.locator(selector).first();
       if (await loc.isVisible().catch(() => false)) return loc;
     }
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 80));
   }
   return undefined;
+}
+
+async function cartCount(page: Page): Promise<number | undefined> {
+  const text = await page
+    .locator("#cart-icon-bubble, .cart-count, [data-cart-count], [data-testid='cart-link'], a[href='/cart'], a[href*='/cart']")
+    .first()
+    .innerText({ timeout: 500 })
+    .catch(() => "");
+  const match = text.match(/(\d+)/);
+  return match ? Number(match[1]) : undefined;
 }
 
 export async function selectVariant(page: Page, platform: ScanPlatform): Promise<void> {
@@ -21,6 +32,8 @@ export async function selectVariant(page: Page, platform: ScanPlatform): Promise
     }
     return;
   }
+  const current = new URL(page.url());
+  if (platform === "shopify" && current.searchParams.get("variant")) return;
   const select = await firstVisible(page, [
     "select[name='id']",
     "variant-selects select",
@@ -33,7 +46,10 @@ export async function selectVariant(page: Page, platform: ScanPlatform): Promise
   const tag = await select.evaluate((el) => el.tagName.toLowerCase());
   if (tag === "select") {
     const values = await select.locator("option").evaluateAll((opts) =>
-      opts.map((o) => (o as HTMLOptionElement).value).filter((v) => v && v !== ""),
+      opts
+        .filter((o) => !(o as HTMLOptionElement).disabled)
+        .map((o) => (o as HTMLOptionElement).value)
+        .filter((v) => v && v !== ""),
     );
     if (values[0]) await select.selectOption(values[0]);
     return;
@@ -54,20 +70,25 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
           "button:has-text('Add to basket')",
           "input[value*='Add to cart' i]",
         ];
-  const button = await firstVisible(page, selectors, 4000);
-  if (!button) throw new Error("Could not find an add-to-cart control.");
+  const button = await firstVisible(page, selectors, 2500);
+  if (!button) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
+  const disabled = await button.isDisabled().catch(() => false);
+  if (disabled) throw new Error("Add to cart is disabled on the product page.");
   const before = await page.evaluate(() => document.body?.innerHTML ?? "");
   const beforeUrl = page.url();
-  await button.click();
+  const beforeCount = await cartCount(page);
+  await button.click({ timeout: 2500 });
   const changed = await Promise.race([
-    page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 5000 }).then(() => true).catch(() => false),
+    page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 3500 }).then(() => true).catch(() => false),
     page
-      .waitForFunction((prev) => (document.body?.innerHTML ?? "") !== prev, before, { timeout: 5000 })
+      .waitForFunction((prev) => (document.body?.innerHTML ?? "") !== prev, before, { timeout: 3500 })
       .then(() => true)
       .catch(() => false),
   ]);
-  if (!changed) {
-    throw new Error("Add to cart looked like a dead button: no navigation or DOM change.");
+  const afterCount = await cartCount(page);
+  const countUpdated = beforeCount !== undefined && afterCount !== undefined && afterCount > beforeCount;
+  if (!changed && !countUpdated) {
+    throw new Error("Add to cart looked like a dead button: no navigation, cart count, or DOM change.");
   }
   if (platform === "fixture") {
     const status = await page.locator("#product-status").innerText({ timeout: 800 }).catch(() => "");
@@ -75,6 +96,16 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
       throw new Error(`Add to cart failed: ${status}`);
     }
   }
+  const pageError = await page.locator("[role='alert'], .errors, .product-form__error-message, .woocommerce-error").first().innerText({ timeout: 300 }).catch(() => "");
+  if (pageError && /error|unavailable|sold out|could not/i.test(pageError)) {
+    throw new Error(`Add to cart showed an error: ${pageError}`);
+  }
+}
+
+export async function shopifyUiAddToCartReady(page: Page): Promise<boolean> {
+  const button = await firstVisible(page, ["button[name='add']", "button:has-text('Add to cart')", "[data-testid='add-to-cart']"], 1500);
+  if (!button) return false;
+  return !(await button.isDisabled().catch(() => true));
 }
 
 function withSearch(path: string, page: Page): string {
@@ -89,7 +120,7 @@ export async function openCart(page: Page, origin: string, platform: ScanPlatfor
     if (!/\/cart/.test(page.url())) {
       await page.goto(withSearch("/cart", page), { waitUntil: "domcontentloaded" });
     }
-    await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 6000 });
+    await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
     return;
   }
   if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
@@ -105,8 +136,8 @@ export async function openCheckout(page: Page, origin: string, platform: ScanPla
     const button = page.getByTestId("checkout-button");
     if (await button.isVisible().catch(() => false)) await button.click();
     else await page.goto(withSearch("/checkout", page), { waitUntil: "domcontentloaded" });
-    await page.waitForURL(/\/checkout/, { timeout: 8000 });
-    await page.getByTestId("checkout-form").waitFor({ state: "visible", timeout: 6000 });
+    await page.waitForURL(/\/checkout/, { timeout: 5000 });
+    await page.getByTestId("checkout-form").waitFor({ state: "visible", timeout: 4000 });
     return;
   }
   const button = await firstVisible(page, [

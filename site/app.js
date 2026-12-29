@@ -87,8 +87,14 @@ function renderReport(report) {
           </li>`;
         })
         .join("");
+      if (viewport.skipped) {
+        return `<section class="viewport-block">
+          <h3>${escapeHtml(viewport.viewport)} · skipped</h3>
+          <p>${escapeHtml(viewport.skipReason || "This viewport was skipped.")}</p>
+        </section>`;
+      }
       return `<section class="viewport-block">
-        <h3>${escapeHtml(viewport.viewport)} · ${viewport.width}×${viewport.height}</h3>
+        <h3>${escapeHtml(viewport.viewport)} · ${viewport.width}×${viewport.height} · ${escapeHtml(viewport.status)}</h3>
         <p>Checkout reached: ${viewport.checkoutReached ? "yes" : "no"}</p>
         <ol class="timeline">${steps}</ol>
       </section>`;
@@ -112,6 +118,7 @@ function renderReport(report) {
   reportEl.innerHTML = `
     <h3>Scan report</h3>
     <p class="report-meta">${escapeHtml(report.status)} · ${escapeHtml(report.platform)} · checkout ${report.checkoutReached ? "reachable" : "not reached"} · stopped before checkout submit</p>
+    <p class="report-meta">Mobile: ${report.mobile?.ran ? escapeHtml(report.mobile.status || "ran") : escapeHtml(report.mobile?.reason || "Mobile was skipped for time.")}</p>
     <p>${escapeHtml((report.notes || []).join(" "))}</p>
     ${stepsHtml}
     <h3>Issues</h3>
@@ -157,9 +164,13 @@ if (form && urlInput && button) {
       stopProgress(true);
       if (statusEl) {
         statusEl.textContent =
-          data.status === "blocked"
-            ? data.issues?.[0]?.message || "The scan stopped before checkout."
-            : "Scan finished. The public scan stopped on the checkout page.";
+          data.status === "stopped"
+            ? data.issues?.find((issue) => issue.check === "robots_disallow")?.message || data.notes?.[data.notes.length - 1] || "The scan stopped because robots.txt disallows the cart or checkout."
+            : data.status === "blocked"
+              ? data.issues?.[0]?.message || "The scan stopped before checkout."
+              : data.status === "inconclusive"
+                ? "CheckoutPulse couldn't complete every step. The report marks those steps as inconclusive."
+                : "Scan finished. The public scan stopped on the checkout page.";
       }
       renderReport(data);
     } catch (err) {

@@ -80,7 +80,7 @@ A full checkout audit with contact, shipping, coupon, and test payment requires 
 
 - Visit private, loopback, link-local, or metadata addresses.
 - Follow `file:` or other non-http schemes.
-- Ignore robots.txt disallows for the paths it visits.
+- Ignore robots.txt disallows for the paths it visits. If `/cart` or `/checkout` is disallowed, the scan still checks the homepage, product, variant, and add-to-cart steps, then stops with an informational robots outcome.
 - Bypass a CAPTCHA or bot challenge. Those scans stop with “blocked by bot protection.”
 - Keep scanning forever. It caps pages visited and total time, and returns a partial report if the budget runs out.
 
@@ -200,7 +200,8 @@ Unit tests use Vitest. End-to-end tests use Playwright Test against the local fi
 - Docker was not run here if no daemon was available.
 - The public scan stops at checkout and cannot prove that payment, tax, or shipping calculation works.
 - Generic storefronts can hide add-to-cart or checkout controls behind custom markup.
-- Shopify demo stores often disallow `/cart` and `/checkout` in robots.txt. The scan honors that and may stop before checkout.
+- Shopify demo stores often disallow `/cart` and `/checkout` in robots.txt. The scan honors that, reports an informational stop, and still reports the earlier product and add-to-cart checks.
+- A missing control or step timeout is reported as inconclusive, not as a confirmed store failure.
 - In-memory rate limits are best-effort on serverless instances.
 - Real Vercel Chromium launch, function size, and memory still need a deploy check.
 

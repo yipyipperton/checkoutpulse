@@ -1,5 +1,8 @@
 import type { Page } from "playwright-core";
+import { fetchPublic } from "../safety/ssrf.js";
+import { pickGenericProductUrl, pickShopifyProduct, pickWooProduct, type ShopifyProduct, type WooProduct } from "./products.js";
 import type { ScanPlatform } from "./types.js";
+import { SCAN_USER_AGENT } from "./ua.js";
 
 export interface PlatformSignals {
   hostname: string;
@@ -43,20 +46,58 @@ export async function detectPlatform(page: Page, url: URL): Promise<ScanPlatform
   });
 }
 
-export async function findProductUrl(page: Page, current: URL): Promise<string | undefined> {
-  if (/\/products\/|\/product\//i.test(current.pathname) || /\/products\/|\/product\//i.test(page.url())) {
-    return page.url();
+async function readJson(url: string, allowLoopback: boolean): Promise<unknown | undefined> {
+  try {
+    const res = await fetchPublic(url, { headers: { "user-agent": SCAN_USER_AGENT, accept: "application/json" } }, { allowLoopback });
+    if (!res.ok) return undefined;
+    return await res.json();
+  } catch {
+    return undefined;
   }
+}
+
+export async function findProductUrl(
+  page: Page,
+  current: URL,
+  platform: ScanPlatform,
+  allowLoopback = false,
+): Promise<string | undefined> {
+  const onProduct = /\/products\/|\/product\//i.test(page.url()) || /\/products\/|\/product\//i.test(current.pathname);
+  if (platform === "fixture" && onProduct) return page.url();
+
+  if (platform === "shopify") {
+    const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
+      | { products?: ShopifyProduct[] }
+      | undefined;
+    const picked = catalog?.products ? pickShopifyProduct(catalog.products) : undefined;
+    if (picked) {
+      return new URL(`/products/${picked.handle}?variant=${picked.variantId}`, current.origin).toString();
+    }
+  }
+
+  if (platform === "woocommerce") {
+    const catalog = (await readJson(
+      new URL("/wp-json/wc/store/v1/products?per_page=20", current.origin).toString(),
+      allowLoopback,
+    )) as WooProduct[] | undefined;
+    const picked = Array.isArray(catalog) ? pickWooProduct(catalog) : undefined;
+    if (picked) return picked.url;
+  }
+
+  if (onProduct && platform !== "shopify") return page.url();
+
   const addToCart = page.locator(
     "button[name='add'], button.single_add_to_cart_button, [data-testid='add-to-cart'], button:has-text('Add to cart')",
   );
   if (await addToCart.first().isVisible().catch(() => false)) {
     return page.url();
   }
-  const href = await page.evaluate(() => {
-    const anchors = Array.from(document.querySelectorAll("a[href]")) as HTMLAnchorElement[];
-    const product = anchors.find((a) => /\/products\/|\/product\//i.test(a.href) && !/cart|checkout|account/i.test(a.href));
-    return product?.href;
-  });
-  return href;
+
+  const candidates = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("a[href]")).map((anchor) => ({
+      href: (anchor as HTMLAnchorElement).href,
+      text: (anchor.textContent ?? "").trim(),
+    })),
+  );
+  return pickGenericProductUrl(candidates);
 }

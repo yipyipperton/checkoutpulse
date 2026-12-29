@@ -3,13 +3,25 @@ import { detectCaptcha } from "../safety/captcha.js";
 import { parseRobots, pathAllowed } from "../safety/robots.js";
 import { assertPublicScanUrl, fetchPublic } from "../safety/ssrf.js";
 import { VERSION } from "../version.js";
-import { clickAddToCart, checkoutLooksReached, openCart, openCheckout, selectVariant } from "./actions.js";
+import { clickAddToCart, checkoutLooksReached, openCart, openCheckout, selectVariant, shopifyUiAddToCartReady } from "./actions.js";
+import { classifyStepError, inconclusiveMessage } from "./classify.js";
 import { detectPlatform, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
-import { blockedIssue, inspectVisitedPage, networkIssues, resetScanIssues } from "./inspect.js";
+import {
+  blockedIssue,
+  inconclusiveIssue,
+  inspectVisitedPage,
+  networkIssues,
+  resetScanIssues,
+  robotsStopIssue,
+} from "./inspect.js";
 import { launchScanBrowser } from "./launch.js";
 import {
+  ROBOTS_CART_STOP_MESSAGE,
+  ROBOTS_CHECKOUT_STOP_MESSAGE,
   SCAN_MAX_PAGES,
+  SCAN_MOBILE_RESERVE_MS,
+  SCAN_ROBOTS_POLICY,
   SCAN_SLOW_PAGE_MS,
   SCAN_STEP_TIMEOUT_MS,
   SCAN_TOTAL_BUDGET_MS,
@@ -22,6 +34,7 @@ import {
   type ScanStatus,
   type ScanStep,
   type ScanStepId,
+  type ScanStepStatus,
   type ScanViewport,
   type ScanViewportResult,
 } from "./types.js";
@@ -31,6 +44,7 @@ export interface QuickScanOptions {
   allowLoopback?: boolean;
   viewports?: ScanViewport[];
   totalBudgetMs?: number;
+  robotsPolicy?: typeof SCAN_ROBOTS_POLICY;
 }
 
 interface Capture {
@@ -66,7 +80,7 @@ function sliceCapture(capture: Capture, marks: { c: number; h: number; f: number
 
 async function screenshotJpeg(page: Page): Promise<string | undefined> {
   try {
-    const buf = await page.screenshot({ type: "jpeg", quality: 42, fullPage: false });
+    const buf = await page.screenshot({ type: "jpeg", quality: 38, fullPage: false });
     return `data:image/jpeg;base64,${buf.toString("base64")}`;
   } catch {
     return undefined;
@@ -104,11 +118,21 @@ async function robotsAllows(
   pageUrl: string,
   allowLoopback: boolean,
   cache: Map<string, RobotsRules>,
+  policy: typeof SCAN_ROBOTS_POLICY = SCAN_ROBOTS_POLICY,
 ): Promise<boolean> {
+  if (policy !== "honor") return true;
   const url = new URL(pageUrl);
   const parsed = await loadRobots(url.origin, allowLoopback, cache);
   if (!parsed) return true;
   return pathAllowed(url.pathname || "/", parsed.rules);
+}
+
+function viewportStatus(steps: ScanStep[]): ScanStatus {
+  if (steps.some((s) => s.status === "blocked")) return "blocked";
+  if (steps.some((s) => s.status === "failed")) return steps.some((s) => s.status === "passed") ? "partial" : "failed";
+  if (steps.some((s) => s.status === "stopped")) return "stopped";
+  if (steps.some((s) => s.status === "inconclusive")) return "inconclusive";
+  return "passed";
 }
 
 async function runViewport(
@@ -120,13 +144,15 @@ async function runViewport(
   robotsCache: Map<string, RobotsRules>,
   pagesVisited: { count: number },
   platformRef: { value: ScanPlatform },
+  robotsPolicy: typeof SCAN_ROBOTS_POLICY,
+  light: boolean,
 ): Promise<ScanViewportResult> {
   const size = viewport === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
   const context = await browser.newContext({
     viewport: size,
     userAgent: SCAN_USER_AGENT,
   });
-  await attachSsrfGuard(context, allowLoopback);
+  await attachSsrfGuard(context, allowLoopback, target.hostname);
   const page = await context.newPage();
   const capture = attachCapture(page);
   const steps: ScanStep[] = [];
@@ -149,22 +175,24 @@ async function runViewport(
     }
     if (Date.now() > deadline) {
       halted = true;
+      const error = inconclusiveMessage("Scan ran out of time before this step.");
       steps.push({
         id,
         name: SCAN_STEP_LABELS[id],
-        status: "failed",
+        status: "inconclusive",
         durationMs: 0,
-        error: "Scan ran out of time before this step.",
+        error,
         consoleErrors: [],
         httpErrors: [],
         failedRequests: [],
       });
+      issues.push(inconclusiveIssue(error, id, viewport));
       return;
     }
 
     const started = Date.now();
     const marks = { c: capture.consoleErrors.length, h: capture.httpErrors.length, f: capture.failedRequests.length };
-    let status: ScanStep["status"] = "passed";
+    let status: ScanStepStatus = "passed";
     let error: string | undefined;
     try {
       const captcha = await detectCaptcha(page);
@@ -174,23 +202,19 @@ async function runViewport(
       await Promise.race([
         action(),
         new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Step timed out after ${SCAN_STEP_TIMEOUT_MS} ms`)), SCAN_STEP_TIMEOUT_MS),
+          setTimeout(() => reject(new Error(inconclusiveMessage(`Step timed out after ${SCAN_STEP_TIMEOUT_MS} ms.`))), SCAN_STEP_TIMEOUT_MS),
         ),
       ]);
       await assertPageUrlSafe(page, allowLoopback);
-      if (page.url() && page.url() !== "about:blank") {
-        const allowed = await robotsAllows(page.url(), allowLoopback, robotsCache);
-        if (!allowed) {
-          throw Object.assign(new Error(`robots.txt disallows ${new URL(page.url()).pathname}.`), { blocked: true });
-        }
-      }
       const captchaAfter = await detectCaptcha(page);
       if (captchaAfter) {
         throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
-      status = err && typeof err === "object" && "blocked" in err ? "blocked" : "failed";
+      if (err && typeof err === "object" && "blocked" in err) status = "blocked";
+      else if (err && typeof err === "object" && "stopped" in err) status = "stopped";
+      else status = classifyStepError(error);
       halted = true;
     }
 
@@ -210,19 +234,34 @@ async function runViewport(
     };
     steps.push(step);
     issues.push(
-      ...networkIssues(id, viewport, sliced.consoleErrors, sliced.httpErrors, sliced.failedRequests, durationMs, SCAN_SLOW_PAGE_MS),
+      ...networkIssues(
+        id,
+        viewport,
+        sliced.consoleErrors,
+        sliced.httpErrors,
+        sliced.failedRequests,
+        durationMs,
+        SCAN_SLOW_PAGE_MS,
+        target.hostname,
+      ),
     );
-    if (status === "passed") {
+    if (status === "passed" && !light) {
       issues.push(...(await inspectVisitedPage(page, id, viewport, allowLoopback)));
     }
     if (status === "blocked") {
       issues.push(blockedIssue(error ?? "Blocked by bot protection.", viewport));
     }
+    if (status === "stopped") {
+      issues.push(robotsStopIssue(error ?? ROBOTS_CART_STOP_MESSAGE, viewport));
+    }
+    if (status === "inconclusive") {
+      issues.push(inconclusiveIssue(error ?? inconclusiveMessage("The step did not finish."), id, viewport));
+    }
   };
 
   await runStep("open_store", async () => {
-    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error("Page visit cap reached.");
-    const allowed = await robotsAllows(target.toString(), allowLoopback, robotsCache);
+    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
+    const allowed = await robotsAllows(target.toString(), allowLoopback, robotsCache, robotsPolicy);
     if (!allowed) throw Object.assign(new Error(`robots.txt disallows ${target.pathname || "/"}.`), { blocked: true });
     await page.goto(target.toString(), { waitUntil: "domcontentloaded", timeout: SCAN_STEP_TIMEOUT_MS });
     pagesVisited.count += 1;
@@ -230,14 +269,14 @@ async function runViewport(
   });
 
   await runStep("find_product", async () => {
-    const productUrl = await findProductUrl(page, target);
-    if (!productUrl) throw new Error("Could not find a product link on this store.");
+    const productUrl = await findProductUrl(page, target, platformRef.value, allowLoopback);
+    if (!productUrl) throw new Error(inconclusiveMessage("Could not find a product link on this store."));
     const next = new URL(productUrl);
-    if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache))) {
+    if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache, robotsPolicy))) {
       throw Object.assign(new Error(`robots.txt disallows ${next.pathname}.`), { blocked: true });
     }
     if (page.url() !== productUrl) {
-      if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error("Page visit cap reached.");
+      if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
       await page.goto(productUrl, { waitUntil: "domcontentloaded", timeout: SCAN_STEP_TIMEOUT_MS });
       pagesVisited.count += 1;
     }
@@ -248,25 +287,32 @@ async function runViewport(
   });
 
   await runStep("add_to_cart", async () => {
+    if (platformRef.value === "shopify") {
+      const ready = await shopifyUiAddToCartReady(page);
+      if (!ready) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
+    }
     await clickAddToCart(page, platformRef.value);
   });
 
   await runStep("open_cart", async () => {
     const cartUrl = new URL(platformRef.value === "woocommerce" ? "/cart/" : "/cart", target.origin).toString();
-    if (!(await robotsAllows(cartUrl, allowLoopback, robotsCache)) && !(await robotsAllows(new URL("/cart", target.origin).toString(), allowLoopback, robotsCache))) {
-      throw Object.assign(new Error("robots.txt disallows the cart path."), { blocked: true });
+    const cartAllowed =
+      (await robotsAllows(cartUrl, allowLoopback, robotsCache, robotsPolicy)) ||
+      (await robotsAllows(new URL("/cart", target.origin).toString(), allowLoopback, robotsCache, robotsPolicy));
+    if (!cartAllowed) {
+      throw Object.assign(new Error(ROBOTS_CART_STOP_MESSAGE), { stopped: true });
     }
-    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error("Page visit cap reached.");
+    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
     await openCart(page, target.origin, platformRef.value);
     pagesVisited.count += 1;
   });
 
   await runStep("open_checkout", async () => {
     const checkoutUrl = new URL("/checkout", target.origin).toString();
-    if (!(await robotsAllows(checkoutUrl, allowLoopback, robotsCache))) {
-      throw Object.assign(new Error("robots.txt disallows the checkout path."), { blocked: true });
+    if (!(await robotsAllows(checkoutUrl, allowLoopback, robotsCache, robotsPolicy))) {
+      throw Object.assign(new Error(ROBOTS_CHECKOUT_STOP_MESSAGE), { stopped: true });
     }
-    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error("Page visit cap reached.");
+    if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
     await openCheckout(page, target.origin, platformRef.value);
     pagesVisited.count += 1;
     checkoutReached = await checkoutLooksReached(page);
@@ -277,14 +323,11 @@ async function runViewport(
 
   await context.close();
 
-  const blocked = steps.some((s) => s.status === "blocked");
-  const failed = steps.some((s) => s.status === "failed");
-  const status: ScanStatus = blocked ? "blocked" : failed ? (steps.some((s) => s.status === "passed") ? "partial" : "failed") : "passed";
   return {
     viewport,
     width: size.width,
     height: size.height,
-    status,
+    status: viewportStatus(steps),
     steps,
     issues,
     checkoutReached,
@@ -295,12 +338,13 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   resetScanIssues();
   const started = Date.now();
   const allowLoopback = Boolean(options.allowLoopback);
+  const robotsPolicy = options.robotsPolicy ?? SCAN_ROBOTS_POLICY;
   const target = await assertPublicScanUrl(options.url, { allowLoopback });
   const notes: string[] = [
     "Public quick scan stops on the checkout page. It does not type personal data, submit forms, or place orders.",
   ];
 
-  const startAllowed = await robotsAllows(target.toString(), allowLoopback, new Map());
+  const startAllowed = await robotsAllows(target.toString(), allowLoopback, new Map(), robotsPolicy);
   if (!startAllowed) {
     notes.push(`robots.txt disallows ${target.pathname || "/"}.`);
     return emptyReport(target, started, "blocked", notes, "robots.txt disallows the starting path.");
@@ -315,24 +359,68 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   const platformRef = { value: "generic" as ScanPlatform };
   const browser = await launchScanBrowser();
   const results: ScanViewportResult[] = [];
+  let mobileRan = false;
+  let mobileSkipReason: string | undefined;
   try {
     for (const viewport of viewports) {
-      if (Date.now() > deadline - 8_000 && results.length > 0) {
-        notes.push(`Skipped the ${viewport} pass because the time budget was nearly exhausted.`);
+      if (viewport === "mobile" && results.length > 0 && Date.now() > deadline - SCAN_MOBILE_RESERVE_MS) {
+        mobileSkipReason = "Mobile was skipped for time.";
+        notes.push(mobileSkipReason);
+        results.push({
+          viewport: "mobile",
+          width: 390,
+          height: 844,
+          status: "inconclusive",
+          steps: [],
+          issues: [],
+          checkoutReached: false,
+          skipped: true,
+          skipReason: mobileSkipReason,
+        });
         break;
       }
-      results.push(await runViewport(browser, target, viewport, allowLoopback, deadline, robotsCache, pagesVisited, platformRef));
+      results.push(
+        await runViewport(
+          browser,
+          target,
+          viewport,
+          allowLoopback,
+          deadline,
+          robotsCache,
+          pagesVisited,
+          platformRef,
+          robotsPolicy,
+          viewport === "mobile",
+        ),
+      );
+      if (viewport === "mobile") mobileRan = true;
     }
   } finally {
     await browser.close();
+  }
+
+  if (viewports.includes("mobile") && !mobileRan && !mobileSkipReason) {
+    mobileSkipReason = "Mobile was skipped for time.";
+    notes.push(mobileSkipReason);
   }
 
   const issues = results.flatMap((r) => r.issues);
   const checkoutReached = results.some((r) => r.checkoutReached);
   const blocked = results.some((r) => r.status === "blocked");
   const failed = results.some((r) => r.status === "failed" || r.status === "partial");
+  const stopped = results.some((r) => r.status === "stopped");
+  const inconclusive = results.some((r) => r.status === "inconclusive" && !r.skipped);
   const timedOut = Date.now() > deadline;
   if (timedOut) notes.push("The scan returned a partial report because the time budget was reached.");
+  if (stopped) notes.push(ROBOTS_CART_STOP_MESSAGE);
+
+  let status: ScanStatus = "passed";
+  if (blocked) status = "blocked";
+  else if (failed) status = "failed";
+  else if (stopped) status = "stopped";
+  else if (timedOut || inconclusive) status = inconclusive && !timedOut ? "inconclusive" : "partial";
+
+  const mobileResult = results.find((r) => r.viewport === "mobile");
 
   return {
     tool: "CheckoutPulse",
@@ -341,7 +429,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
     generatedAt: new Date().toISOString(),
     targetUrl: target.toString(),
     platform: platformRef.value,
-    status: blocked ? "blocked" : timedOut ? "partial" : failed ? "failed" : "passed",
+    status,
     checkoutReached,
     stoppedBeforeCheckoutSubmit: true,
     pagesVisited: pagesVisited.count,
@@ -353,7 +441,13 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
       "The public scan stops when checkout is reached. It does not fill contact details, apply coupons, or pay.",
       "A full checkout audit requires store-owner authorization and the CLI or Docker runner.",
       "Platform detection and control finding are heuristic on generic stores.",
+      "robots.txt is honored. A later policy option can change cart and checkout handling without changing the rest of the scanner.",
     ],
+    mobile: {
+      ran: Boolean(mobileResult && !mobileResult.skipped),
+      status: mobileResult?.status,
+      reason: mobileResult?.skipReason ?? (mobileResult ? undefined : mobileSkipReason ?? "Mobile was not requested."),
+    },
   };
 }
 
@@ -374,6 +468,7 @@ function emptyReport(target: URL, started: number, status: ScanStatus, notes: st
     issues: [blockedIssue(message, "all")],
     notes,
     limitations: ["The scan stopped before browsing the store."],
+    mobile: { ran: false, reason: "The scan stopped before browsing the store." },
   };
 }
 
@@ -388,4 +483,19 @@ export function shapeScanReport(report: QuickScanReport): QuickScanReport {
       suggestedFix: issue.suggestedFix.length > 0 ? issue.suggestedFix : ["Reproduce the step in a normal browser."],
     })),
   };
+}
+
+export function overallScanStatus(input: {
+  blocked: boolean;
+  failed: boolean;
+  stopped: boolean;
+  inconclusive: boolean;
+  timedOut: boolean;
+}): ScanStatus {
+  if (input.blocked) return "blocked";
+  if (input.failed) return "failed";
+  if (input.stopped) return "stopped";
+  if (input.inconclusive) return "inconclusive";
+  if (input.timedOut) return "partial";
+  return "passed";
 }

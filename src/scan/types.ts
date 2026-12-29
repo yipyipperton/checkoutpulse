@@ -8,7 +8,8 @@ export type ScanStepId =
   | "open_cart"
   | "open_checkout";
 
-export type ScanStatus = "passed" | "failed" | "blocked" | "partial";
+export type ScanStatus = "passed" | "failed" | "blocked" | "partial" | "stopped" | "inconclusive";
+export type ScanStepStatus = "passed" | "failed" | "skipped" | "blocked" | "inconclusive" | "stopped";
 
 export interface ScanIssue {
   id: string;
@@ -25,7 +26,7 @@ export interface ScanIssue {
 export interface ScanStep {
   id: ScanStepId;
   name: string;
-  status: "passed" | "failed" | "skipped" | "blocked";
+  status: ScanStepStatus;
   durationMs: number;
   url?: string;
   error?: string;
@@ -43,6 +44,8 @@ export interface ScanViewportResult {
   steps: ScanStep[];
   issues: ScanIssue[];
   checkoutReached: boolean;
+  skipped?: boolean;
+  skipReason?: string;
 }
 
 export interface QuickScanReport {
@@ -61,6 +64,11 @@ export interface QuickScanReport {
   issues: ScanIssue[];
   notes: string[];
   limitations: string[];
+  mobile?: {
+    ran: boolean;
+    status?: ScanStatus;
+    reason?: string;
+  };
 }
 
 export const SCAN_STEP_LABELS: Record<ScanStepId, string> = {

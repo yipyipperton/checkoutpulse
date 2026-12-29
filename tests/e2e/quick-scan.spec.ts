@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { startFixtureServer } from "../../src/fixture/server.js";
 import { runQuickScan } from "../../src/scan/runner.js";
+import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
 
 const BASE = "http://127.0.0.1:4173/products/aurora-mug";
 
@@ -61,4 +63,34 @@ test("stops on a fixture CAPTCHA page", async () => {
   expect(report.status).toBe("blocked");
   expect(report.checkoutReached).toBe(false);
   expect(report.issues.some((issue) => /bot protection/i.test(issue.message))).toBe(true);
+});
+
+test("stops at the cart with an informational robots outcome after checking earlier steps", async () => {
+  const fixture = await startFixtureServer(4176, "User-agent: *\nDisallow: /cart\nDisallow: /checkout\n");
+  try {
+    const report = await runQuickScan({
+      url: "http://127.0.0.1:4176/products/aurora-mug",
+      allowLoopback: true,
+      viewports: ["desktop", "mobile"],
+    });
+
+    expect(report.status).toBe("stopped");
+    expect(report.checkoutReached).toBe(false);
+    expect(report.stoppedBeforeCheckoutSubmit).toBe(true);
+    expect(report.notes.some((note) => note.includes(ROBOTS_CART_STOP_MESSAGE))).toBe(true);
+    expect(report.issues.some((issue) => issue.check === "robots_disallow" && issue.severity === "info")).toBe(true);
+
+    for (const viewport of report.viewports.filter((item) => !item.skipped)) {
+      expect(viewport.steps.find((step) => step.id === "open_store")?.status).toBe("passed");
+      expect(viewport.steps.find((step) => step.id === "find_product")?.status).toBe("passed");
+      expect(viewport.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
+      expect(viewport.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+      expect(viewport.steps.find((step) => step.id === "open_cart")?.status).toBe("stopped");
+      expect(viewport.steps.find((step) => step.id === "open_cart")?.error).toBe(ROBOTS_CART_STOP_MESSAGE);
+      expect(viewport.steps.find((step) => step.id === "open_checkout")?.status).toBe("skipped");
+    }
+    expect(report.mobile?.ran).toBe(true);
+  } finally {
+    await fixture.close();
+  }
 });

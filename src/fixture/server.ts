@@ -130,7 +130,11 @@ function failQuery(url: URL): string {
   return url.searchParams.get("fail") ?? "";
 }
 
-export async function handleFixture(req: IncomingMessage, res: ServerResponse): Promise<void> {
+export async function handleFixture(
+  req: IncomingMessage,
+  res: ServerResponse,
+  robotsBody = process.env.FIXTURE_ROBOTS ?? "User-agent: *\nAllow: /\n",
+): Promise<void> {
   const sid = cookieId(req);
   const session = getSession(sid);
   const host = req.headers.host ?? "127.0.0.1";
@@ -144,7 +148,7 @@ export async function handleFixture(req: IncomingMessage, res: ServerResponse): 
   }
 
   if (url.pathname === "/robots.txt") {
-    send(res, 200, "User-agent: *\nAllow: /\n", "text/plain; charset=utf-8", sid);
+    send(res, 200, robotsBody, "text/plain; charset=utf-8", sid);
     return;
   }
 
@@ -288,9 +292,12 @@ export async function handleFixture(req: IncomingMessage, res: ServerResponse): 
   send(res, 404, "Not found", "text/plain; charset=utf-8", sid);
 }
 
-export function startFixtureServer(port = Number(process.env.FIXTURE_PORT ?? 4173)): Promise<{ port: number; close: () => Promise<void> }> {
+export function startFixtureServer(
+  port = Number(process.env.FIXTURE_PORT ?? 4173),
+  robotsBody = process.env.FIXTURE_ROBOTS ?? "User-agent: *\nAllow: /\n",
+): Promise<{ port: number; close: () => Promise<void> }> {
   const server = createServer((req, res) => {
-    handleFixture(req, res).catch((err) => {
+    handleFixture(req, res, robotsBody).catch((err) => {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end(err instanceof Error ? err.message : "Fixture error");
     });
