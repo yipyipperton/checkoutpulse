@@ -83,7 +83,7 @@ A full checkout audit with contact, shipping, coupon, and test payment requires 
 - Ignore robots.txt disallows for the paths it visits. If `/cart` or `/checkout` is disallowed, the scan still checks the homepage, product, variant, and add-to-cart steps, then stops with an informational robots outcome.
 - Bypass a CAPTCHA or bot challenge. Those scans stop with “blocked by bot protection.”
 - Keep scanning forever. It caps pages visited and total time, and returns a partial report if the budget runs out.
-- Run more than two scans at once on the same warm instance. Two scans can run together; another request waits up to 15 seconds for a slot, then gets HTTP 429 and a short “busy, retry” message.
+- Run two scans at once on the same warm instance. One scan runs at a time; another request waits up to 30 seconds for a slot, then gets HTTP 429 and a short “busy, retry” message.
 
 Rate limits are best-effort and in-memory: 6 scans per IP per 10 minutes, and a 45 second cooldown per store hostname. A recycled function instance forgets those counters.
 
@@ -156,7 +156,7 @@ Then open `http://127.0.0.1:4175`. Loopback scanning is allowed only on this loc
 
 ### Vercel deployment notes
 
-- `vercel.json` and `api/scan.ts` set `maxDuration` to 120 seconds. Hobby Fluid compute currently allows up to 300 seconds. The scanner runs desktop and mobile in parallel, stops itself at 90 seconds, and returns a partial report before the platform limit.
+- `vercel.json` and `api/scan.ts` set `maxDuration` to 150 seconds. Hobby Fluid compute currently allows up to 300 seconds. The scanner runs desktop first, then mobile with the remaining time, stops itself at 90 seconds, and returns a partial report before the platform limit.
 - The function uses `playwright-core` and `@sparticuz/chromium`. The compressed Chromium binary is about 70 MB unpacked and is meant to fit the standard 250 MB uncompressed function limit. `@sparticuz/chromium-min` is the fallback if a deploy exceeds that limit; it needs a hosted Chromium pack.
 - `includeFiles` keeps `node_modules/@sparticuz/chromium/**` in the function bundle.
 - Chromium needs more memory than a typical function. Set function memory to 1600 MB or more in the Vercel dashboard. Fluid compute does not take memory from `vercel.json`.
@@ -192,6 +192,14 @@ npm run build
 ```
 
 Unit tests use Vitest. End-to-end tests use Playwright Test against the local fixture. Nothing in the default test suite hits a real merchant website.
+
+To check a deployed scan endpoint:
+
+```bash
+npm run smoke:live -- https://www.allbirds.com
+```
+
+That posts the store URL to `https://checkoutpulse.vercel.app/api/scan` and prints a compact step summary. Set `CHECKOUTPULSE_SCAN_URL` to point at another deployment.
 
 ## Limitations
 

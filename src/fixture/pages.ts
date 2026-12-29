@@ -43,6 +43,7 @@ export function homePage(): string {
 export function productPage(failQuery: string): string {
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
   const sizeRequired = /\bsize_required\b/.test(failQuery);
+  const hiddenDuplicate = /\bhidden_add_duplicate\b/.test(failQuery);
   const variantFields = sizeRequired
     ? `<fieldset class="size-options" aria-label="Size">
             <legend>Size</legend>
@@ -74,6 +75,7 @@ export function productPage(failQuery: string): string {
             <label for="qty">Quantity</label>
             <input id="qty" name="qty" type="number" min="1" value="1" />
           </div>
+          ${hiddenDuplicate ? `<button type="submit" data-testid="add-to-cart" hidden style="display:none">Add to cart</button>` : ""}
           <button type="submit" data-testid="add-to-cart" id="add-to-cart"${sizeRequired ? " disabled" : ""}>Add to bag</button>
           <p id="product-status" class="muted" role="status"></p>
         </form>

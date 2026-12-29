@@ -213,9 +213,8 @@ describe("mixed content classification", () => {
 });
 
 describe("scan slot queue", () => {
-  it("allows two scans, waits for a slot, then returns busy", async () => {
+  it("allows one scan, waits for a slot, then returns busy", async () => {
     resetScanSlots();
-    expect(tryAcquireScanSlot()).toBe(true);
     expect(tryAcquireScanSlot()).toBe(true);
     expect(tryAcquireScanSlot()).toBe(false);
 
@@ -225,7 +224,6 @@ describe("scan slot queue", () => {
 
     const timedOut = acquireScanSlot(250);
     await expect(timedOut).resolves.toBe(false);
-    releaseScanSlot();
     releaseScanSlot();
     resetScanSlots();
   });

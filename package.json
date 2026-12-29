@@ -28,7 +28,8 @@
     "ui": "node dist/cli/index.js ui",
     "samples": "node scripts/seed-samples.mjs",
     "screenshots": "node scripts/capture-screenshots.mjs",
-    "scan:local": "npx tsx src/scan/local-server.ts"
+    "scan:local": "npx tsx src/scan/local-server.ts",
+    "smoke:live": "node scripts/smoke-live.mjs"
   },
   "dependencies": {
     "@sparticuz/chromium": "^158.0.1",

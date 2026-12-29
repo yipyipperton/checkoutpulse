@@ -9,6 +9,7 @@ export async function attachSsrfGuard(
   allowLoopback: boolean,
   storeHost?: string,
   abortLog?: AbortLog,
+  options: { blockImages?: boolean } = {},
 ): Promise<void> {
   await context.route("**/*", async (route) => {
     const request = route.request();
@@ -29,6 +30,10 @@ export async function attachSsrfGuard(
       }
       const type = request.resourceType();
       if (type === "media" || type === "font") {
+        await abort();
+        return;
+      }
+      if (type === "image" && options.blockImages) {
         await abort();
         return;
       }

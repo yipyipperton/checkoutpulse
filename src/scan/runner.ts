@@ -104,15 +104,25 @@ async function screenshotJpeg(page: Page): Promise<string | undefined> {
   }
 }
 
+export async function pageLooksUsable(page: Page): Promise<boolean> {
+  return page
+    .evaluate(() => {
+      if (document.readyState === "loading") return false;
+      const body = document.body;
+      if (!body) return false;
+      const text = (body.innerText || "").replace(/\s+/g, " ").trim();
+      const links = body.querySelectorAll("a[href]").length;
+      return text.length >= 40 || links > 0;
+    })
+    .catch(() => false);
+}
+
 async function gotoUsable(page: Page, url: string, timeoutMs: number): Promise<boolean> {
   try {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     return false;
   } catch (err) {
-    const usable = await page
-      .evaluate(() => Boolean(document.body && (document.body.innerText || document.body.innerHTML).trim().length > 20))
-      .catch(() => false);
-    if (usable) return true;
+    if (await pageLooksUsable(page)) return true;
     throw err;
   }
 }
@@ -166,7 +176,7 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
 }
 
 function stepTimeout(id: ScanStepId): number {
-  if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 1_000;
+  if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
   if (id === "open_cart") return 10_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
@@ -194,7 +204,7 @@ async function runViewport(
   });
   contexts.push(context);
   const abortLog = new AbortLog();
-  await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog);
+  await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog, { blockImages: viewport === "mobile" });
   const page = await context.newPage();
   const capture = attachCapture(page, abortLog);
   const steps: ScanStep[] = [];
@@ -286,7 +296,19 @@ async function runViewport(
       if (err && typeof err === "object" && "blocked" in err) status = "blocked";
       else if (err && typeof err === "object" && "stopped" in err) status = "stopped";
       else status = classifyStepError(error);
-      halted = true;
+      const timedOut = /timed out|ran out of time/i.test(error);
+      if (
+        timedOut &&
+        (id === "open_store" || id === "find_product") &&
+        (await pageLooksUsable(page))
+      ) {
+        status = "passed";
+        error = undefined;
+      } else if (status === "blocked" || status === "stopped" || status === "failed") {
+        halted = true;
+      } else if (!(await pageLooksUsable(page)) || id === "open_store") {
+        halted = true;
+      }
     }
 
     const sliced = sliceCapture(capture, marks);
@@ -477,10 +499,26 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
       }),
     ]);
     const viewportPages = viewports.map(() => ({ count: 0 }));
-    results = await Promise.all(
-      viewports.map(async (viewport, index) => {
-        try {
-          return await runViewport(
+    results = [];
+    for (const [index, viewport] of viewports.entries()) {
+      const remaining = deadline - Date.now();
+      if (viewport === "mobile" && remaining < 3_000) {
+        results.push({
+          viewport: "mobile",
+          width: 390,
+          height: 844,
+          status: "inconclusive",
+          steps: [],
+          issues: [],
+          checkoutReached: false,
+          skipped: true,
+          skipReason: "Mobile was skipped because the scan deadline was reached.",
+        });
+        continue;
+      }
+      try {
+        results.push(
+          await runViewport(
             browser,
             target,
             viewport,
@@ -494,13 +532,13 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
             notes,
             controller.signal,
             contexts,
-          );
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : "The viewport scan did not finish.";
-          return unfinishedViewport(viewport, inconclusiveMessage(reason));
-        }
-      }),
-    );
+          ),
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "The viewport scan did not finish.";
+        results.push(unfinishedViewport(viewport, inconclusiveMessage(reason)));
+      }
+    }
     pagesVisited = viewportPages.reduce((sum, item) => sum + item.count, 0);
   } catch (err) {
     const reason = err instanceof Error ? err.message : "The scan did not finish.";

@@ -96,13 +96,19 @@ export async function selectVariant(page: Page, platform: ScanPlatform): Promise
 }
 
 const ADD_TO_CART_SELECTORS = [
-  "button[name='add']",
-  "[name='add']",
+  "form[action*='/cart/add'] button[name='add']",
+  "form[action*='/cart/add'] [name='add']",
   "form[action*='/cart/add'] button[type='submit']",
-  "form[action*='/cart/add'] [type='submit']",
-  "form[action*='/cart/add'] button",
+  "button[name='add']",
   "button.single_add_to_cart_button",
   "[data-testid='add-to-cart']",
+  "button:has-text('Add to cart')",
+  "button:has-text('Add to bag')",
+  "button:has-text('Add to basket')",
+  "input[value*='Add to cart' i]",
+  "[name='add']",
+  "form[action*='/cart/add'] [type='submit']",
+  "form[action*='/cart/add'] button",
   "[data-testid*='add-to-cart' i]",
   "[data-testid*='addtocart' i]",
   "[data-testid*='add-to-bag' i]",
@@ -111,39 +117,104 @@ const ADD_TO_CART_SELECTORS = [
   "[aria-label*='Add to cart' i]",
   "[aria-label*='Add to bag' i]",
   "[aria-label*='Add to basket' i]",
-  "button:has-text('Add to cart')",
-  "button:has-text('Add to bag')",
-  "button:has-text('Add to basket')",
   "[role='button']:has-text('Add to cart')",
   "[role='button']:has-text('Add to bag')",
-  "input[value*='Add to cart' i]",
   "input[value*='Add to bag' i]",
 ];
 
-async function findAddToCartControl(page: Page, platform: ScanPlatform, timeoutMs = 2500) {
+async function isActionableAddToCart(locator: ReturnType<Page["locator"]>): Promise<boolean> {
+  if (!(await locator.isVisible().catch(() => false))) return false;
+  if (await locator.isDisabled().catch(() => false)) return false;
+  await locator.scrollIntoViewIfNeeded({ timeout: 400 }).catch(() => undefined);
+  if (!(await locator.isVisible().catch(() => false))) return false;
+  const box = await locator.boundingBox().catch(() => null);
+  return Boolean(box && box.width >= 2 && box.height >= 2);
+}
+
+async function collectAddToCartCandidates(page: Page, platform: ScanPlatform) {
   const selectors = platform === "fixture" ? ["[data-testid='add-to-cart']", ...ADD_TO_CART_SELECTORS] : ADD_TO_CART_SELECTORS;
-  const found = await firstVisible(page, selectors, timeoutMs);
-  if (found) return found;
-  const named = page.getByRole("button", { name: /add to (cart|bag|basket)/i }).first();
-  if (await named.isVisible().catch(() => false)) return named;
-  const buyNow = page.getByRole("button", { name: /buy now|buy it now/i }).first();
-  if (await buyNow.isVisible().catch(() => false)) return buyNow;
+  const found: Array<ReturnType<Page["locator"]>> = [];
+  const seen = new Set<string>();
+  for (const selector of selectors) {
+    const matches = page.locator(selector);
+    const count = await matches.count().catch(() => 0);
+    for (let index = 0; index < count; index += 1) {
+      const candidate = matches.nth(index);
+      const key = await candidate
+        .evaluate((el) => {
+          const node = el as HTMLElement;
+          return `${node.tagName}|${node.id}|${node.getAttribute("data-testid") ?? ""}|${node.textContent ?? ""}|${node.getBoundingClientRect().top}`;
+        })
+        .catch(() => `${selector}:${index}`);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push(candidate);
+    }
+  }
+  const named = page.getByRole("button", { name: /add to (cart|bag|basket)/i });
+  const namedCount = await named.count().catch(() => 0);
+  for (let index = 0; index < namedCount; index += 1) found.push(named.nth(index));
+
+  const inForm: Array<ReturnType<Page["locator"]>> = [];
+  const rest: Array<ReturnType<Page["locator"]>> = [];
+  for (const candidate of found) {
+    if (!(await isActionableAddToCart(candidate))) continue;
+    const inProductForm = await candidate
+      .evaluate((el) => Boolean((el as HTMLElement).closest("form[action*='/cart/add'], form[action*='/cart']")))
+      .catch(() => false);
+    if (inProductForm) inForm.push(candidate);
+    else rest.push(candidate);
+  }
+  const ranked = [...inForm, ...rest];
+  if (ranked.length > 0) return ranked;
+  const buyNow = page.getByRole("button", { name: /buy now|buy it now/i });
+  const buyCount = await buyNow.count().catch(() => 0);
+  for (let index = 0; index < buyCount; index += 1) {
+    const candidate = buyNow.nth(index);
+    if (await isActionableAddToCart(candidate)) ranked.push(candidate);
+  }
+  return ranked;
+}
+
+async function findAddToCartControl(page: Page, platform: ScanPlatform, timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const candidates = await collectAddToCartCandidates(page, platform);
+    if (candidates[0]) return candidates[0];
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
   return undefined;
 }
 
 export async function clickAddToCart(page: Page, platform: ScanPlatform): Promise<void> {
-  let button = await findAddToCartControl(page, platform, 2500);
-  if (button && (await button.isDisabled().catch(() => false))) {
-    await pickSizeOption(page);
-    button = await findAddToCartControl(page, platform, 1500);
+  let candidates = await collectAddToCartCandidates(page, platform);
+  if (candidates.length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    candidates = await collectAddToCartCandidates(page, platform);
   }
-  if (!button) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
-  const disabled = await button.isDisabled().catch(() => false);
-  if (disabled) throw new Error("Add to cart is disabled on the product page.");
+  if (candidates.length === 0) {
+    await pickSizeOption(page);
+    candidates = await collectAddToCartCandidates(page, platform);
+  }
+  if (candidates.length === 0) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
   const before = await page.evaluate(() => document.body?.innerHTML ?? "");
   const beforeUrl = page.url();
   const beforeCount = await cartCount(page);
-  await button.click({ timeout: 2500 });
+  let clicked = false;
+  let lastError: unknown;
+  for (const button of candidates) {
+    try {
+      await button.click({ timeout: 1200 });
+      clicked = true;
+      break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!clicked) {
+    const detail = lastError instanceof Error ? lastError.message : "No add-to-cart candidate was clickable.";
+    throw new Error(inconclusiveMessage(detail));
+  }
   const changed = await Promise.race([
     page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 3500 }).then(() => true).catch(() => false),
     page

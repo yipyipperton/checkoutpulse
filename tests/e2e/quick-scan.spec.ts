@@ -65,22 +65,19 @@ test("stops on a fixture CAPTCHA page", async () => {
   expect(report.issues.some((issue) => /bot protection/i.test(issue.message))).toBe(true);
 });
 
-test("runs desktop and mobile viewports in parallel", async () => {
+test("runs desktop first, then mobile with the remaining time", async () => {
   const report = await runQuickScan({
     url: BASE,
     allowLoopback: true,
     viewports: ["desktop", "mobile"],
   });
 
-  expect(report.viewports).toHaveLength(2);
+  expect(report.viewports.map((item) => item.viewport)).toEqual(["desktop", "mobile"]);
   const desktop = report.viewports.find((item) => item.viewport === "desktop");
   const mobile = report.viewports.find((item) => item.viewport === "mobile");
   expect(desktop?.steps.find((step) => step.id === "open_store")?.status).toBe("passed");
   expect(mobile?.steps.find((step) => step.id === "open_store")?.status).toBe("passed");
   expect(mobile?.skipped).toBeFalsy();
-  const desktopMs = (desktop?.steps ?? []).reduce((sum, step) => sum + step.durationMs, 0);
-  const mobileMs = (mobile?.steps ?? []).reduce((sum, step) => sum + step.durationMs, 0);
-  expect(report.durationMs).toBeLessThan(desktopMs + mobileMs);
   expect(report.checkoutReached).toBe(true);
 });
 
@@ -102,6 +99,17 @@ test("returns a partial report before a short deadline on a slow fixture", async
   expect(report.viewports[0]?.steps.some((step) => step.status === "inconclusive" || /ran out of time/i.test(step.error ?? ""))).toBe(
     true,
   );
+});
+
+test("clicks the visible add-to-cart button when a hidden duplicate comes first", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=hidden_add_duplicate`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
 });
 
 test("selects a size before a disabled add-to-bag button", async () => {
