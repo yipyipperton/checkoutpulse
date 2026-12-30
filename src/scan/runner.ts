@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { detectCaptcha } from "../safety/captcha.js";
+import { botProtectionMessage, detectCaptcha } from "../safety/captcha.js";
 import { parseRobots, pathAllowed } from "../safety/robots.js";
 import { assertPublicScanUrl, fetchPublic } from "../safety/ssrf.js";
 import { VERSION } from "../version.js";
@@ -10,6 +10,7 @@ import {
   gotoWithAbortRetry,
   openCart,
   openCheckout,
+  recalledCartEvidence,
   selectVariant,
   shopifyCartItemCount,
   shopifyUiAddToCartReady,
@@ -153,13 +154,21 @@ async function screenshotJpeg(page: Page, timings?: { screenshotMs: number }, si
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (page.isClosed()) return undefined;
+    const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
     const shot = page
-      .screenshot({ type: "jpeg", quality: 32, fullPage: false, animations: "disabled", timeout: 1200 })
+      .screenshot({
+        type: "jpeg",
+        quality: 22,
+        fullPage: false,
+        animations: "disabled",
+        timeout: 900,
+        clip: { x: 0, y: 0, width: viewport.width, height: viewport.height },
+      })
       .catch(() => undefined);
     const buf = await Promise.race([
       shot,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 1500);
+        timer = setTimeout(() => resolve(undefined), 1100);
         signal?.addEventListener("abort", () => resolve(undefined), { once: true });
       }),
     ]);
@@ -222,7 +231,12 @@ function stepProgress(steps: ScanStep[]): number {
   return best;
 }
 
+function storeProtectionBlocked(step: ScanStep): boolean {
+  return step.status === "blocked" && /store protection|bot protection|captcha|verifying your connection/i.test(step.error ?? "");
+}
+
 function noteForSteps(steps: ScanStep[], checkoutReached: boolean): string {
+  if (steps.some(storeProtectionBlocked)) return "Blocked by store protection.";
   const checkout = [...steps].reverse().find((step) => step.id === "open_checkout" && step.status !== "skipped");
   const cart = [...steps].reverse().find((step) => step.id === "open_cart" && step.status !== "skipped");
   const add = steps.find((step) => step.id === "add_to_cart" && (step.status === "failed" || step.status === "inconclusive"));
@@ -251,6 +265,9 @@ export function scanOutcomeNote(input: {
   viewports?: ScanViewportResult[];
 }): string {
   const viewports = (input.viewports ?? []).filter((viewport) => !viewport.skipped && viewport.steps.length > 0);
+  if (viewports.some((viewport) => viewport.steps.some(storeProtectionBlocked))) {
+    return "Blocked by store protection.";
+  }
   if (viewports.length > 0) {
     const ranked = [...viewports].sort((a, b) => {
       if (a.checkoutReached !== b.checkoutReached) return a.checkoutReached ? -1 : 1;
@@ -316,7 +333,7 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
 
 function stepTimeout(id: ScanStepId): number {
   if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
-  if (id === "open_cart") return 10_000;
+  if (id === "open_cart") return 14_000;
   if (id === "add_to_cart") return 12_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
@@ -355,7 +372,11 @@ async function runViewport(
   let halted = false;
   const flushConsent = async () => {
     for (const dismissed of await takeConsentDismissals(page)) {
-      issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
+      if (dismissed.startsWith("popup:")) {
+        issues.push(consentIssue(`Closed a non-consent popup (${dismissed.slice("popup:".length)}).`, viewport));
+      } else {
+        issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
+      }
     }
   };
   const recordConsent = async () => {
@@ -417,14 +438,14 @@ async function runViewport(
           await recordConsent();
           const captcha = await withTimeout(detectCaptcha(page), 1500, signal);
           if (captcha) {
-            throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
+            throw Object.assign(new Error(botProtectionMessage()), { blocked: true });
           }
           await action();
           await recordConsent();
           await withTimeout(assertPageUrlSafe(page, allowLoopback), 1500, signal);
           const captchaAfter = await withTimeout(detectCaptcha(page), 1500, signal);
           if (captchaAfter) {
-            throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
+            throw Object.assign(new Error(botProtectionMessage()), { blocked: true });
           }
         })(),
         timeoutMs,
@@ -432,10 +453,16 @@ async function runViewport(
         inconclusiveMessage(`Step timed out after ${timeoutMs} ms.`),
       );
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-      if (err && typeof err === "object" && "blocked" in err) status = "blocked";
-      else if (err && typeof err === "object" && "stopped" in err) status = "stopped";
-      else status = classifyStepError(error);
+      const captcha = await withTimeout(detectCaptcha(page), 800, signal);
+      if (captcha) {
+        error = botProtectionMessage();
+        status = "blocked";
+      } else {
+        error = err instanceof Error ? err.message : String(err);
+        if (err && typeof err === "object" && "blocked" in err) status = "blocked";
+        else if (err && typeof err === "object" && "stopped" in err) status = "stopped";
+        else status = classifyStepError(error);
+      }
       const timedOut = /timed out|ran out of time/i.test(error);
       if (
         timedOut &&
@@ -455,8 +482,20 @@ async function runViewport(
     }
 
     await recordConsent();
+    if (id === "select_variant" || id === "find_product") {
+      await page
+        .locator("form[data-testid='product-form'], form[action*='/cart/add'], [data-testid^='pdp-size-'], fieldset, [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button']")
+        .first()
+        .scrollIntoViewIfNeeded({ timeout: 800 })
+        .catch(() => undefined);
+    }
+    const shotPromise = screenshotJpeg(page, timings, signal);
     const sliced = sliceCapture(capture, marks);
     const durationMs = Date.now() - started;
+    let screenshot = await shotPromise;
+    if (!screenshot && (id === "open_store" || id === "select_variant" || id === "open_cart")) {
+      screenshot = await screenshotJpeg(page, timings, signal);
+    }
     const step: ScanStep = {
       id,
       name: SCAN_STEP_LABELS[id],
@@ -464,7 +503,7 @@ async function runViewport(
       durationMs,
       url: page.url(),
       error,
-      screenshotJpeg: await screenshotJpeg(page, timings, signal),
+      screenshotJpeg: screenshot,
       consoleErrors: sliced.consoleErrors,
       httpErrors: sliced.httpErrors,
       failedRequests: sliced.failedRequests,
@@ -589,7 +628,11 @@ async function runViewport(
       throw Object.assign(new Error(stopMessage), { stopped: true });
     }
     if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
-    await openCart(page, target.origin, platformRef.value, { cartJsAllowed, cartPageAllowed });
+    await openCart(page, target.origin, platformRef.value, {
+      cartJsAllowed,
+      cartPageAllowed,
+      priorCount: recalledCartEvidence(page),
+    });
     pagesVisited.count += 1;
   });
 

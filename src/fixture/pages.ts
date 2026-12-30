@@ -53,6 +53,8 @@ export function productPage(failQuery: string): string {
   const consentFrame = /\bconsent_frame\b/.test(failQuery);
   const consentLoop = /\bconsent_loop\b/.test(failQuery);
   const consentPreferReject = /\bconsent_prefer_reject\b/.test(failQuery);
+  const consentEssential = /\bconsent_essential\b/.test(failQuery);
+  const marketingDismiss = /\bmarketing_dismiss\b/.test(failQuery);
   const genericClose = /\bgeneric_close\b/.test(failQuery);
   const slowStore = /\bslow_store\b/.test(failQuery);
   const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
@@ -60,11 +62,11 @@ export function productPage(failQuery: string): string {
     ? `<fieldset class="size-options" aria-label="Size">
             <legend>Select a size</legend>
             <input type="radio" id="size-xs" class="sr-only" />
-            <label for="size-xs" data-testid="pdp-size-xs-select" class="size out-of-stock">xs</label>
+            <label for="size-xs" data-testid="pdp-size-xs-select" class="size out-of-stock">XS (2-4)</label>
             <input type="radio" id="size-s" class="sr-only" />
-            <label for="size-s" data-testid="pdp-size-s-select" class="size">s</label>
+            <label for="size-s" data-testid="pdp-size-s-select" class="size">S (4-6)</label>
             <input type="radio" id="size-m" class="sr-only" />
-            <label for="size-m" data-testid="pdp-size-m-select" class="size">m</label>
+            <label for="size-m" data-testid="pdp-size-m-select" class="size">M (6-8)</label>
           </fieldset>
           <input type="hidden" id="variant" name="variant" value="" />`
     : sizeRequired
@@ -107,6 +109,8 @@ export function productPage(failQuery: string): string {
     </section>
     ${consentOverlay ? `<div data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:24px"><div style="background:#fff;padding:16px;max-width:420px"><p>We use cookies.</p><button type="button" id="consent-reject">Reject all</button> <button type="button" id="consent-accept">Accept all</button></div></div>` : ""}
     ${consentPreferReject ? `<div id="onetrust-banner-sdk" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button> <button type="button" id="onetrust-reject-all-handler">Reject All</button> <button type="button" id="onetrust-pc-btn-handler">Cookies Settings</button></div>` : ""}
+    ${consentEssential ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-all">Accept All Cookies</button> <button type="button" id="consent-essential">Accept only essential cookies</button></div>` : ""}
+    ${marketingDismiss ? `<div id="newsletter-popup" class="marketing-popup" role="dialog" aria-label="Newsletter" style="position:fixed;inset:20% 20%;background:#fff;z-index:45;padding:16px"><p>Join the list</p><button type="button" id="newsletter-dismiss">Dismiss</button></div>` : ""}
     ${consentLoop ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-loop">Accept All Cookies</button></div>` : ""}
     ${genericClose ? `<button type="button" id="newsletter-close" style="position:fixed;top:8px;right:8px;z-index:40">Close</button>` : ""}
     ${consentFrame ? `<iframe data-testid="consent-frame" title="Cookie consent" srcdoc="<button type='button' id='frame-reject' onclick='parent.document.querySelector(&quot;[data-testid=consent-frame]&quot;).remove()'>Reject Optional</button>" style="position:fixed;inset:0;width:100%;height:100%;border:0;z-index:60;background:rgba(0,0,0,.45)"></iframe>` : ""}
@@ -159,6 +163,24 @@ export function productPage(failQuery: string): string {
         document.getElementById('consent-accept-loop')?.addEventListener('click', () => {
           fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept All Cookies' }) });
           if (banner) banner.style.pointerEvents = 'none';
+        });
+      }
+      if (/\\bconsent_essential\\b/.test(fail)) {
+        const banner = document.querySelector('[data-testid="consent-banner"]');
+        const dismiss = () => banner && banner.remove();
+        document.getElementById('consent-accept-all')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept All Cookies' }) });
+          dismiss();
+        });
+        document.getElementById('consent-essential')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept only essential cookies' }) });
+          dismiss();
+        });
+      }
+      if (/\\bmarketing_dismiss\\b/.test(fail)) {
+        document.getElementById('newsletter-dismiss')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Dismiss' }) });
+          document.getElementById('newsletter-popup')?.remove();
         });
       }
       if (/\\bgeneric_close\\b/.test(fail)) {
@@ -264,6 +286,7 @@ export function cartPage(failQuery: string): string {
   const dawnCart = /\bcart_dawn\b/.test(failQuery);
   const customCart = /\bcart_custom\b/.test(failQuery);
   const cartJsOnly = /\bcart_js_only\b/.test(failQuery);
+  const cartQtyLate = /\bcart_qty_late\b/.test(failQuery);
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
   if (dawnCart) {
     return layout(
@@ -296,6 +319,22 @@ export function cartPage(failQuery: string): string {
         </div>
         <p><a class="btn" href="/checkout${q}" data-testid="checkout-button">Checkout</a></p>
       </section>`,
+    );
+  }
+  if (cartQtyLate) {
+    return layout(
+      "Cart",
+      `<section style="padding: 28px 0 48px">
+        <h1>Your Shopping Cart</h1>
+        <div id="late-cart"><p>Loading cart…</p></div>
+        <p><a class="btn" href="/checkout${q}" data-testid="checkout-button">Checkout</a></p>
+      </section>
+      <script>
+        setTimeout(() => {
+          const root = document.getElementById('late-cart');
+          if (root) root.innerHTML = '<p>Aurora Ceramic Mug</p><p>Qty: 1</p><button type="button">Remove</button>';
+        }, 1200);
+      </script>`,
     );
   }
   if (cartJsOnly) {
@@ -483,6 +522,16 @@ export function confirmationPage(orderId: string): string {
       <h1>Order ${orderId}</h1>
       <p>This confirmation is generated by the local fixture store. No payment was captured.</p>
       <p><a href="/products/aurora-mug">Back to the shop</a></p>
+    </section>`,
+  );
+}
+
+export function botVerificationPage(): string {
+  return layout(
+    "Verifying your connection",
+    `<section class="card" style="margin:36px 0">
+      <h1>Verifying your connection...</h1>
+      <p>Your connection needs to be verified before you can proceed.</p>
     </section>`,
   );
 }

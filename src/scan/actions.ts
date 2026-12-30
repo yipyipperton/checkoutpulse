@@ -15,9 +15,20 @@ async function firstVisible(page: Page, selectors: string[], timeoutMs = 1800) {
   return undefined;
 }
 
+const cartEvidence = new WeakMap<Page, number>();
+const sizePicked = new WeakSet<Page>();
+
+export function rememberCartEvidence(page: Page, count: number): void {
+  if (count > 0) cartEvidence.set(page, count);
+}
+
+export function recalledCartEvidence(page: Page): number | undefined {
+  return cartEvidence.get(page);
+}
+
 async function cartCount(page: Page): Promise<number | undefined> {
   const text = await page
-    .locator("#cart-icon-bubble, .cart-count, [data-cart-count], [data-testid='cart-link'], a[href='/cart'], a[href*='/cart']")
+    .locator("#cart-icon-bubble, .cart-count, .cart-count-bubble, [data-cart-count], [data-testid='cart-link'], a[href='/cart'], a[href*='/cart']")
     .first()
     .innerText({ timeout: 500 })
     .catch(() => "");
@@ -36,54 +47,80 @@ async function pickSizeOption(page: Page): Promise<boolean> {
     .evaluate(() => {
       const soldOut = /sold out|unavailable|out of stock|out-of-stock|disabled/i;
       const sizeName = /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{1,2}(\.\d)?)$/i;
-      const nodes = Array.from(
-        document.querySelectorAll(
-          "label, button, [role='radio'], [role='option'], [data-option], [data-testid*='size' i], [data-test*='size' i], input[type='radio']",
+      const preferred = Array.from(document.querySelectorAll("[data-testid^='pdp-size-'][data-testid$='-select'], [data-testid*='pdp-size-']"));
+      const nodes = [
+        ...preferred,
+        ...Array.from(
+          document.querySelectorAll(
+            "label, button, [role='radio'], [role='option'], [data-option], [data-testid*='size' i], [data-test*='size' i], input[type='radio']",
+          ),
         ),
-      );
+      ];
+      const seen = new Set<Element>();
       for (const node of nodes) {
+        if (seen.has(node)) continue;
+        seen.add(node);
         const el = node as HTMLElement;
         if (el.tagName === "INPUT") continue;
         const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""} ${el.getAttribute("value") ?? ""}`.replace(/\s+/g, " ").trim();
         const className = `${el.className ?? ""} ${el.parentElement?.className ?? ""}`;
+        const testid = el.getAttribute("data-testid") ?? "";
         const inSizeGroup = Boolean(el.closest("fieldset, [data-option*='size' i], [aria-label*='size' i], [class*='size' i]"));
         const sizeToken = text.split(/\s+/)[0] ?? "";
-        if (!inSizeGroup && !sizeName.test(sizeToken)) continue;
-        if (!sizeName.test(sizeToken) && !/size/i.test(el.getAttribute("data-testid") ?? "")) continue;
+        const pdpSize = /^pdp-size-/i.test(testid);
+        if (!pdpSize && !inSizeGroup && !sizeName.test(sizeToken)) continue;
+        if (!pdpSize && !sizeName.test(sizeToken) && !/size/i.test(testid)) continue;
+        if (/size-guide|sizeguide|recommender/i.test(testid)) continue;
         if (soldOut.test(text) || soldOut.test(className) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
         if (el.offsetParent === null) continue;
+        el.scrollIntoView({ block: "center", inline: "nearest" });
         el.click();
         return true;
       }
       return false;
     })
     .catch(() => false);
-  if (picked) await new Promise((resolve) => setTimeout(resolve, 250));
+  if (picked) {
+    sizePicked.add(page);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   return picked;
 }
 
 export async function variantLooksSelected(page: Page): Promise<boolean> {
-  return page
+  const selected = await page
     .evaluate(() => {
-      const add = document.querySelector("button[name='add'], [data-testid='add-to-cart'], form[data-testid='product-form'] button[type='submit']");
+      const add = document.querySelector(
+        "button[name='add'], [data-testid='add-to-cart'], [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button'], form[data-testid='product-form'] button[type='submit']",
+      );
       const addText = add?.textContent ?? "";
       if (/select a size/i.test(addText)) return false;
+      const sizeChosen = Boolean(
+        document.querySelector(
+          "fieldset input[type='radio']:checked, fieldset input[type='checkbox']:checked, [data-testid^='pdp-size-'][aria-checked='true'], [data-testid^='pdp-size-'][aria-pressed='true'], [data-testid*='size'][class*='selected' i], [data-testid*='size'][class*='active' i], label[class*='selected' i], label[class*='active' i], [aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked",
+        ),
+      );
+      if (sizeChosen) return true;
       const select = document.querySelector("select[name='id'], select[name='variant'], [data-testid='variant-select']") as HTMLSelectElement | null;
-      if (select) return Boolean(select.value);
+      if (select?.value) return true;
       const hidden = document.querySelector("input[name='id'], input[name='variant'], form[data-testid='product-form'] input[type='hidden']") as HTMLInputElement | null;
-      if (hidden) {
-        if (hidden.value) return true;
-        if (document.querySelector("[data-size], fieldset.size-options, [aria-label*='size' i]")) return false;
-      }
-      if (document.querySelector("[aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked")) return true;
-      if (document.querySelector("label[class*='selected' i], label[class*='active' i], [data-testid*='size' i][aria-checked='true']")) return true;
+      if (hidden?.value) return true;
       if (/[?&]variant=\d+/.test(location.search)) return true;
-      const addReady = add && !/select a size/i.test(addText) && !(add as HTMLButtonElement).disabled;
-      if (addReady && document.querySelector("fieldset input[type='radio']:checked, fieldset label[aria-checked='true']")) return true;
+      const addReady = Boolean(add && !/select a size/i.test(addText) && !(add as HTMLButtonElement).disabled);
+      if (addReady && document.querySelector("fieldset, [data-testid^='pdp-size-']")) return false;
       const needsSize = /select a size|please select a size/i.test(document.body?.innerText ?? "");
-      return !needsSize;
+      if (needsSize) return false;
+      return true;
     })
     .catch(() => false);
+  if (selected) return true;
+  if (!sizePicked.has(page)) return false;
+  const addText = await page
+    .locator("button[name='add'], [data-testid='add-to-cart'], [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button'], form[data-testid='product-form'] button[type='submit']")
+    .first()
+    .innerText({ timeout: 400 })
+    .catch(() => "");
+  return !/select a size/i.test(addText);
 }
 
 export async function selectVariant(page: Page, platform: ScanPlatform): Promise<void> {
@@ -370,6 +407,10 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
     }
   }
   const evidence = await waitForAddEvidence(page, platform, beforeCount);
+  if (evidence === "added") {
+    const afterCount = (await cartCount(page)) ?? 1;
+    rememberCartEvidence(page, afterCount > 0 ? afterCount : 1);
+  }
   if (evidence === "loading") {
     throw new Error("Add to cart stayed in a loading state and the cart stayed empty.");
   }
@@ -402,18 +443,57 @@ function withSearch(path: string, page: Page): string {
 }
 
 export async function shopifyCartItemCount(page: Page, origin: string): Promise<number | undefined> {
-  try {
-    const cartJs = new URL("/cart.js", origin);
-    if (/^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(origin).hostname)) {
-      cartJs.search = new URL(page.url()).search;
+  const result = await readShopifyCartItemCount(page, origin);
+  return result.count;
+}
+
+export async function readShopifyCartItemCount(
+  page: Page,
+  origin: string,
+): Promise<{ count?: number; reason?: string }> {
+  const origins = Array.from(
+    new Set(
+      [origin, (() => {
+        try {
+          return new URL(page.url()).origin;
+        } catch {
+          return origin;
+        }
+      })()].filter(Boolean),
+    ),
+  );
+  const reasons: string[] = [];
+  for (const candidate of origins) {
+    try {
+      const cartJs = new URL("/cart.js", candidate);
+      if (/^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(candidate).hostname)) {
+        cartJs.search = new URL(page.url()).search;
+      }
+      const res = await page.request.get(cartJs.toString(), { timeout: 4000 });
+      if (!res.ok()) {
+        reasons.push(`${cartJs.origin} /cart.js returned ${res.status()}`);
+        continue;
+      }
+      const data = (await res.json()) as { item_count?: number };
+      if (typeof data.item_count === "number") return { count: data.item_count };
+      reasons.push(`${cartJs.origin} /cart.js had no item_count`);
+    } catch (err) {
+      reasons.push(`${candidate} /cart.js failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const res = await page.request.get(cartJs.toString(), { timeout: 4000 });
-    if (!res.ok()) return undefined;
-    const data = (await res.json()) as { item_count?: number };
-    return typeof data.item_count === "number" ? data.item_count : undefined;
-  } catch {
-    return undefined;
   }
+  try {
+    const fromPage = await page.evaluate(async () => {
+      const res = await fetch("/cart.js", { credentials: "include" });
+      if (!res.ok) return { reason: `page fetch /cart.js returned ${res.status}` };
+      const data = (await res.json()) as { item_count?: number };
+      return typeof data.item_count === "number" ? { count: data.item_count } : { reason: "page fetch /cart.js had no item_count" };
+    });
+    if (typeof fromPage.count === "number") return { count: fromPage.count };
+    if (fromPage.reason) reasons.push(fromPage.reason);
+  } catch (err) {
+    reasons.push(`page fetch /cart.js failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { reason: reasons.join("; ") || "/cart.js evidence was unavailable" };
 }
 
 export async function cartDrawerVisible(page: Page): Promise<boolean> {
@@ -423,21 +503,54 @@ export async function cartDrawerVisible(page: Page): Promise<boolean> {
   return drawer.first().isVisible().catch(() => false);
 }
 
+const CART_LINE_SELECTOR =
+  "[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], cart-items .cart-item, .cart__items .cart-item, .line-item, [class*='line-item'], [class*='cart-item'], [class*='CartItem'], form[action*='/cart'] tr, form[action*='/cart'] .cart-item, #cart .cart-item, cart-items [id^='CartItem']";
+
 export async function cartDomHasItems(page: Page): Promise<boolean> {
+  const frames = page.frames();
+  for (const frame of frames) {
+    const found = await frame
+      .evaluate((selector) => {
+        const text = document.body?.innerText ?? "";
+        const lines = document.querySelectorAll(selector);
+        if (lines.length > 0) return true;
+        const cartForm = document.querySelector("form[action*='/cart'], cart-items, .cart__items, #cart, [class*='cart' i], [id*='cart' i]");
+        if (cartForm && /qty\s*:|quantity|remove/i.test(cartForm.textContent ?? "") && !/cart is empty/i.test(cartForm.textContent ?? "")) return true;
+        const onCart = /\/cart|\/bag|\/basket/i.test(location.pathname) || /openCartDrawer=true/i.test(location.search);
+        const qtyRemove = /qty\s*:|quantity|remove/i.test(text);
+        const empty = /your cart is empty|cart is empty/i.test(text);
+        if (onCart && qtyRemove && !empty) return true;
+        if (qtyRemove && /your cart|shopping cart|your bag/i.test(text) && !empty) return true;
+        return false;
+      }, CART_LINE_SELECTOR)
+      .catch(() => false);
+    if (found) return true;
+  }
+  return false;
+}
+
+export async function waitForCartEvidence(page: Page, timeoutMs = 4000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cartDomHasItems(page)) return true;
+    await sleep(200);
+  }
+  return cartDomHasItems(page);
+}
+
+export async function cartPageLooksRendered(page: Page): Promise<boolean> {
   return page
     .evaluate(() => {
       const text = document.body?.innerText ?? "";
-      if (/your cart is empty|cart is empty/i.test(text) && !document.querySelector("[data-testid='cart-line'], .cart-item, .cart__item")) {
-        return false;
-      }
-      const lines = document.querySelectorAll(
-        "[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], cart-items .cart-item, .cart__items .cart-item, .line-item, [class*='line-item'], form[action*='/cart'] tr, form[action*='/cart'] .cart-item, #cart .cart-item, cart-items [id^='CartItem']",
-      );
-      if (lines.length > 0) return true;
-      const cartForm = document.querySelector("form[action*='/cart'], cart-items, .cart__items, #cart");
-      if (cartForm && /qty|quantity|remove/i.test(cartForm.textContent ?? "") && !/cart is empty/i.test(cartForm.textContent ?? "")) return true;
-      return /\/cart|\/bag|\/basket/i.test(location.pathname) && /qty|quantity|remove/i.test(text) && !/cart is empty/i.test(text);
+      if (/verifying your connection|your connection needs to be verified/i.test(text)) return false;
+      return /\/cart|\/bag|\/basket/i.test(location.pathname) || /openCartDrawer=true/i.test(location.search) || /your cart|shopping cart|your bag/i.test(text);
     })
+    .catch(() => false);
+}
+
+export async function cartPageLooksEmpty(page: Page): Promise<boolean> {
+  return page
+    .evaluate(() => /your cart is empty|cart is empty/i.test(document.body?.innerText ?? ""))
     .catch(() => false);
 }
 
@@ -445,36 +558,39 @@ export async function openCart(
   page: Page,
   origin: string,
   platform: ScanPlatform,
-  options: { cartJsAllowed?: boolean; cartPageAllowed?: boolean } = {},
+  options: { cartJsAllowed?: boolean; cartPageAllowed?: boolean; priorCount?: number } = {},
 ): Promise<void> {
+  const pageOrigin = (() => {
+    try {
+      return new URL(page.url()).origin;
+    } catch {
+      return origin;
+    }
+  })();
+
   if (platform === "fixture") {
-    if (!/\/cart/.test(page.url())) {
+    if (!/\/cart/.test(page.url()) && !/openCartDrawer=true/i.test(page.url())) {
       const navigation = gotoWithAbortRetry(page, withSearch("/cart", page), 8000).catch(() => undefined);
       const visible = page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 8000 }).catch(() => undefined);
       await Promise.race([navigation, visible]);
     }
     const cartJsCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
     if (cartJsCount !== undefined && cartJsCount > 0) return;
-    const lineVisible = await page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 2500 }).then(() => true).catch(() => false);
-    if (!lineVisible) {
-      await page
-        .waitForFunction(
-          () =>
-            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], .line-item, cart-items .cart-item, form[action*='/cart'] .cart-item, form[action*='/cart'] tr").length > 0,
-          undefined,
-          { timeout: 2500 },
-        )
-        .catch(() => undefined);
-    }
-    if ((await cartDomHasItems(page)) || lineVisible) return;
+    if (await waitForCartEvidence(page, 4000)) return;
+    const prior = options.priorCount ?? recalledCartEvidence(page);
+    if (prior && prior > 0 && (await cartPageLooksRendered(page)) && !(await cartPageLooksEmpty(page))) return;
     throw new Error(inconclusiveMessage("The cart page did not show line items."));
   }
 
   let confirmedCount: number | undefined;
+  let cartJsReason = options.cartJsAllowed === false ? "robots.txt disallows /cart.js" : undefined;
   if (options.cartJsAllowed !== false) {
-    confirmedCount = await shopifyCartItemCount(page, origin);
+    const cartJs = await readShopifyCartItemCount(page, pageOrigin || origin);
+    confirmedCount = cartJs.count;
+    cartJsReason = cartJs.reason;
+    if (confirmedCount !== undefined && confirmedCount > 0) rememberCartEvidence(page, confirmedCount);
   }
-  if ((await cartDrawerVisible(page)) && (await cartDomHasItems(page) || (confirmedCount !== undefined && confirmedCount > 0))) {
+  if ((await cartDrawerVisible(page)) && ((await waitForCartEvidence(page, 2500)) || (confirmedCount !== undefined && confirmedCount > 0))) {
     return;
   }
 
@@ -484,30 +600,22 @@ export async function openCart(
     throw new Error(inconclusiveMessage("Cart page is disallowed by robots.txt and no cart count or drawer was visible."));
   }
 
-  if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
+  if (!/\/cart|\/bag|\/basket/i.test(page.url()) && !/openCartDrawer=true/i.test(page.url())) {
     const link = await firstVisible(page, ["a[href='/cart']", "a[href*='/cart']", "a:has-text('Cart')", "a:has-text('Bag')"]);
     if (link) await link.click({ timeout: 2500 }).catch(() => undefined);
-    if (await cartDrawerVisible(page)) return;
-    if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
-      const cartUrl = new URL("/cart", origin).toString();
-      const navigation = gotoWithAbortRetry(page, cartUrl, 8000).then(() => "navigated" as const).catch(() => "timeout" as const);
-      const itemsVisible = page
-        .waitForFunction(
-          () =>
-            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], .line-item, cart-items .cart-item, form[action*='/cart'] tr").length > 0,
-          undefined,
-          { timeout: 8000 },
-        )
-        .then(() => "items" as const)
-        .catch(() => "timeout" as const);
-      await Promise.race([navigation, itemsVisible]);
+    if ((await cartDrawerVisible(page)) && (await waitForCartEvidence(page, 2500))) return;
+    if (!/\/cart|\/bag|\/basket/i.test(page.url()) && !/openCartDrawer=true/i.test(page.url())) {
+      const cartUrl = new URL("/cart", pageOrigin || origin).toString();
+      await gotoWithAbortRetry(page, cartUrl, 8000).catch(() => undefined);
     }
   }
-  if (await cartDomHasItems(page)) return;
-  await page.waitForLoadState("domcontentloaded", { timeout: 1500 }).catch(() => undefined);
-  if (await cartDomHasItems(page)) return;
+  await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => undefined);
+  if (await waitForCartEvidence(page, 4000)) return;
   if (confirmedCount !== undefined && confirmedCount > 0) return;
-  throw new Error(inconclusiveMessage("The cart page did not show line items."));
+  const prior = options.priorCount ?? recalledCartEvidence(page) ?? (await cartCount(page));
+  if (prior && prior > 0 && (await cartPageLooksRendered(page)) && !(await cartPageLooksEmpty(page))) return;
+  const detail = cartJsReason ? `The cart page did not show line items. /cart.js: ${cartJsReason}.` : "The cart page did not show line items.";
+  throw new Error(inconclusiveMessage(detail));
 }
 
 export async function openCheckout(page: Page, origin: string, platform: ScanPlatform): Promise<void> {

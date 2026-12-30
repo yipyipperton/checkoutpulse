@@ -23,6 +23,7 @@ const BENIGN_THIRD_PARTY = [
   /yofi/i,
   /\/g\/collect/i,
   /google-analytics\.com\/g\/collect/i,
+  /\/g\/collect.*403|403.*\/g\/collect/i,
   /hotjar\.io/i,
   /hotjar\.com/i,
   /attn\.tv/i,
@@ -82,7 +83,7 @@ export function partitionNetworkEvidence(
 
 export function classifyStepError(message: string): OutcomeKind {
   if (/robots\.txt/i.test(message)) return "stopped";
-  if (/bot protection|captcha/i.test(message)) return "blocked";
+  if (/bot protection|captcha|store protection|verifying your connection/i.test(message)) return "blocked";
   if (
     /could not find|couldn't find|timed out|timeout|page visit cap|ran out of time|checkoutpulse couldn't/i.test(message)
   ) {

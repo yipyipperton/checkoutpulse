@@ -8,7 +8,7 @@ const CONSENT_DISMISS = `(() => {
   const state = window;
   state.__cpConsentDismissals = state.__cpConsentDismissals || [];
   state.__cpConsentAttempts = state.__cpConsentAttempts || 0;
-  const reject = /reject optional|reject all|decline|necessary only|only necessary|necessary cookies only|confirm my choices/i;
+  const reject = /reject optional|reject all|decline|necessary only|only necessary|necessary cookies only|necessary cookies|only essential|essential only|essential cookies|accept only essential|accept essential|confirm my choices/i;
   const close = /^(close|dismiss)$/i;
   const accept = /accept all cookies|accept all|accept|got it|allow all|i agree/i;
   const settings = /cookie settings|cookies settings|manage cookies|customize/i;
@@ -86,6 +86,8 @@ const CONSENT_DISMISS = `(() => {
         button.click();
         return "";
       }
+      const consentContainer = consentHint.test(marker) || (container.getAttribute && container.getAttribute("data-testid") === "consent-banner");
+      if (close.test(label) && !consentContainer) continue;
       if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
       state.__cpConsentAttempts += 1;
       button.click();
@@ -115,6 +117,26 @@ const CONSENT_DISMISS = `(() => {
   }
   const main = dismissDoc(document, false);
   if (main) return main;
+  const popup = (() => {
+    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i]"));
+    for (const container of dialogs) {
+      if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
+      const marker = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "") + " " + (container.textContent || "")).slice(0, 400);
+      if (consentHint.test(marker)) continue;
+      if (!containerVisible(container)) continue;
+      const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
+      const button = buttons.find((node) => close.test(labelOf(node)));
+      if (!button) continue;
+      const label = "popup:" + (labelOf(button) || "Dismiss");
+      if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
+      state.__cpConsentAttempts += 1;
+      button.click();
+      record(label);
+      return label;
+    }
+    return "";
+  })();
+  if (popup) return popup;
   for (const iframe of Array.from(document.querySelectorAll("iframe"))) {
     const hint = ((iframe.title || "") + " " + (iframe.id || "") + " " + (iframe.className || "") + " " + (iframe.getAttribute("src") || "") + " " + (iframe.getAttribute("data-testid") || "")).slice(0, 300);
     if (!consentHint.test(hint) && iframe.getAttribute("data-testid") !== "consent-frame") continue;

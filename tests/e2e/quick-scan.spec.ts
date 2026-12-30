@@ -341,6 +341,74 @@ test("treats /cart.js item_count as cart evidence when line items are missing fr
   expect(report.checkoutReached).toBe(true);
 });
 
+test("waits for late Qty and Remove cart text when line-item selectors are absent", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=cart_qty_late`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("accepts a cart drawer after /cart redirects away from the cart path", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=cart_drawer`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("prefers essential-only cookies over accept all", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_essential`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toEqual(["Accept only essential cookies"]);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /essential/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+});
+
+test("labels a marketing Dismiss as a non-consent popup", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=marketing_dismiss`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toEqual(["Dismiss"]);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /non-consent popup/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(report.issues.some((issue) => /cookie or consent banner/i.test(issue.message + issue.evidence.join(" ")) && /Dismiss/.test(issue.message + issue.evidence.join(" ")))).toBe(false);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("marks a bot-verification cart page as blocked by store protection", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=bot_verify`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const blocked = report.viewports[0]?.steps.find((step) => step.status === "blocked");
+  expect(blocked?.error).toMatch(/Blocked by store protection/);
+  expect(blocked?.id === "add_to_cart" || blocked?.id === "open_cart").toBe(true);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).not.toBe("failed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).not.toBe("inconclusive");
+  expect(report.notes[0]).toBe("Blocked by store protection.");
+  expect(report.status).toBe("blocked");
+});
+
 test("still starts mobile when desktop is capped", async () => {
   const report = await runQuickScan({
     url: `${BASE}?delay=8000`,

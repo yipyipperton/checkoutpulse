@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { formatCents } from "../money.js";
 import { isKnownTestPan } from "../safety/payment.js";
 import {
+  botVerificationPage,
   captchaPage,
   cartPage,
   checkoutPage,
@@ -187,6 +188,20 @@ export async function handleFixture(
   }
 
   if (url.pathname === "/" && method === "GET") {
+    const fail = failQuery(url);
+    if (url.searchParams.get("openCartDrawer") === "true" && /\bcart_drawer\b/.test(fail)) {
+      send(
+        res,
+        200,
+        homePage().replace(
+          "</body>",
+          `<div class="cart-drawer" data-cart-drawer style="position:fixed;right:0;top:0;width:320px;height:100%;background:#fff;z-index:40;padding:16px"><p>Your cart</p><p>Aurora Ceramic Mug</p><p>Qty: 1</p><button type="button">Remove</button><a href="/checkout?fail=${encodeURIComponent(fail)}" data-testid="checkout-button">Checkout</a></div></body>`,
+        ),
+        "text/html; charset=utf-8",
+        sid,
+      );
+      return;
+    }
     send(res, 200, homePage(), "text/html; charset=utf-8", sid);
     return;
   }
@@ -197,12 +212,22 @@ export async function handleFixture(
   }
 
   if (url.pathname === "/cart" && method === "GET") {
-    send(res, 200, cartPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    const fail = failQuery(url);
+    if (/\bbot_verify\b/.test(fail)) {
+      send(res, 429, botVerificationPage(), "text/html; charset=utf-8", sid);
+      return;
+    }
+    if (/\bcart_drawer\b/.test(fail)) {
+      res.writeHead(302, { location: `/?openCartDrawer=true&fail=${encodeURIComponent(fail)}`, "set-cookie": `cp_sid=${sid}; Path=/` });
+      res.end();
+      return;
+    }
+    send(res, 200, cartPage(fail), "text/html; charset=utf-8", sid);
     return;
   }
 
   if (url.pathname === "/cart.js" && method === "GET") {
-    const hideCount = /\bcart_dawn\b|\bcart_custom\b/.test(failQuery(url));
+    const hideCount = /\bcart_dawn\b|\bcart_custom\b|\bcart_qty_late\b|\bcart_drawer\b/.test(failQuery(url));
     json(
       res,
       200,

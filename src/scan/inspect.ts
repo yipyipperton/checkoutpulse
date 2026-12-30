@@ -232,9 +232,9 @@ export function networkIssues(
         severity: "info",
         stepId,
         viewport,
-        message: `${noise.length} third-party request or console message(s) looked like normal storefront noise.`,
-        probableCause: "Tracking pixels and embedded apps often produce CSP or 403 messages that shoppers do not see as checkout failures.",
-        suggestedFix: ["Ignore these unless the same error appears on the store's own domain."],
+        message: `${noise.length} request or console message(s) looked like normal storefront or analytics noise.`,
+        probableCause: "Tracking pixels, first-party analytics beacons, and embedded apps often produce CSP or 403 messages that shoppers do not see as checkout failures.",
+        suggestedFix: ["Ignore these unless a first-party checkout request fails."],
         evidence: noise.slice(0, 8),
       }),
     );
@@ -367,7 +367,9 @@ export function consentIssue(message: string, viewport: ScanViewport): ScanIssue
     stepId: "scan",
     viewport,
     message,
-    probableCause: "A cookie or consent banner was covering the page. The scan dismissed it before interacting.",
+    probableCause: /non-consent popup/i.test(message)
+      ? "A marketing or other non-consent popup was covering the page. The scan closed it and recorded it separately from cookie consent."
+      : "A cookie or consent banner was covering the page. The scan dismissed it before interacting.",
     suggestedFix: ["No store change is required for the scan itself."],
     evidence: [message],
   });

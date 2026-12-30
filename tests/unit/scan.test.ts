@@ -66,6 +66,7 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("GET https://bat.bing.net/action/0 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://www.google-analytics.com/g/collect 204", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 204", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://cdn.yofi.ai/pixel 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://api.segment.io/v1/t 200", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("404 https://cdn.attn.tv/tag.js", "www.brooklinen.com")).toBe(true);
@@ -279,6 +280,45 @@ describe("scan outcome notes and navigation retry", () => {
         checkoutReached: false,
       }),
     ).toBe("The cart step did not finish.");
+    expect(
+      scanOutcomeNote({
+        steps: [
+          { id: "add_to_cart", name: "Add to cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "blocked", durationMs: 10, error: "Blocked by store protection.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+        ],
+        checkoutReached: false,
+      }),
+    ).toBe("Blocked by store protection.");
+    expect(
+      scanOutcomeNote({
+        steps: [],
+        checkoutReached: false,
+        viewports: [
+          {
+            viewport: "desktop",
+            width: 1280,
+            height: 800,
+            status: "stopped",
+            checkoutReached: false,
+            issues: [],
+            steps: [
+              { id: "open_cart", name: "Open cart", status: "stopped", durationMs: 10, error: "Stopped at the cart per robots.txt.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+          {
+            viewport: "mobile",
+            width: 390,
+            height: 844,
+            status: "blocked",
+            checkoutReached: false,
+            issues: [],
+            steps: [
+              { id: "open_store", name: "Open store", status: "blocked", durationMs: 10, error: "Blocked by store protection.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+        ],
+      }),
+    ).toBe("Blocked by store protection.");
     expect(
       scanOutcomeNote({
         steps: [],
