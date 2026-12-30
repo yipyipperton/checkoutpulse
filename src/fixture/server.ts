@@ -211,6 +211,17 @@ export async function handleFixture(
     return;
   }
 
+  if (url.pathname === "/products/gone-robe" && method === "GET") {
+    send(
+      res,
+      404,
+      `<!doctype html><html><head><title>This Product is No Longer Available</title></head><body><h1>This Product is No Longer Available</h1><p>The product you requested could not be found.</p></body></html>`,
+      "text/html; charset=utf-8",
+      sid,
+    );
+    return;
+  }
+
   if (url.pathname === "/products/aurora-mug" && method === "GET") {
     if (/\bcheckpoint_home\b/.test(failQuery(url))) {
       send(res, 429, securityCheckpointPage(), "text/html; charset=utf-8", sid);
@@ -277,6 +288,18 @@ export async function handleFixture(
 
   if (url.pathname === "/confirmation" && method === "GET") {
     send(res, 200, confirmationPage(url.searchParams.get("order") ?? "NL-TEST"), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/api/sessions" && method === "GET") {
+    json(
+      res,
+      200,
+      {
+        sessions: [...sessions.entries()].map(([id, item]) => ({ id, itemCount: item.items.length })),
+      },
+      sid,
+    );
     return;
   }
 

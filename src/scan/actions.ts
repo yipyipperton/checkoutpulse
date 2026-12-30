@@ -1,5 +1,5 @@
 import type { Page } from "playwright-core";
-import { detectCaptcha, rememberMainDocumentStatus } from "../safety/captcha.js";
+import { detectCaptcha, mainDocumentStatusOf, rememberMainDocumentStatus } from "../safety/captcha.js";
 import { inconclusiveMessage, plainStepError } from "./classify.js";
 import { consentBannerVisible, dismissConsent } from "./consent.js";
 import type { ScanPlatform } from "./types.js";
@@ -82,6 +82,29 @@ export function watchCartAddResponses(page: Page): void {
   });
 }
 
+export async function pdpLooksPurchasable(page: Page): Promise<{ ok: boolean; reason?: string }> {
+  const status = mainDocumentStatusOf(page);
+  if (status === 404 || status === 410) return { ok: false, reason: `The product page returned HTTP ${status}.` };
+  const verdict = await page
+    .evaluate(() => {
+      const text = `${document.title} ${document.body?.innerText ?? ""}`;
+      if (/no longer available|this product is no longer available|product not found|page not found/i.test(text)) {
+        return { ok: false, reason: "This product is no longer available." };
+      }
+      const add = Array.from(document.querySelectorAll("button, [role='button'], input[type='submit']")).find((node) =>
+        /add to (cart|bag|basket)/i.test(`${node.textContent ?? ""} ${(node as HTMLInputElement).value ?? ""} ${node.getAttribute("aria-label") ?? ""}`),
+      ) as HTMLButtonElement | undefined;
+      const soldOut = /sold out|unavailable/i.test(add?.textContent ?? "") || Boolean(add?.disabled && /sold out|unavailable/i.test(text));
+      if (soldOut) return { ok: false, reason: "The product is sold out or unavailable." };
+      if (add && add.disabled && /select a size|choose/i.test(add.textContent ?? "")) return { ok: true };
+      if (add && !add.disabled) return { ok: true };
+      if (document.querySelector("form[action*='/cart/add'], form[data-testid='product-form'], form#product-form")) return { ok: true };
+      return { ok: false, reason: "The product page did not show an enabled add button." };
+    })
+    .catch(() => ({ ok: false, reason: "The product page could not be checked." }));
+  return verdict;
+}
+
 export async function productPageReached(page: Page): Promise<boolean> {
   if (await detectCaptcha(page)) return false;
   return page
@@ -149,6 +172,36 @@ async function pickSizeOption(page: Page): Promise<boolean> {
   return picked;
 }
 
+async function selectAllOptionGroups(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      const soldOut = /sold out|unavailable|out of stock|disabled/i;
+      const groups = Array.from(document.querySelectorAll("fieldset, [data-option], variant-radios fieldset, .product-form__input"));
+      for (const group of groups) {
+        const already = group.querySelector("input:checked, [aria-checked='true'], [aria-pressed='true'], [class*='selected' i], option:checked");
+        if (already && ((already as HTMLInputElement).value || already.textContent)) continue;
+        const choice = Array.from(group.querySelectorAll("label, button, [role='radio'], [role='option'], input[type='radio']")).find((node) => {
+          const el = node as HTMLElement;
+          const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`;
+          if (soldOut.test(text) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") return false;
+          return el.offsetParent !== null || el.tagName === "INPUT";
+        }) as HTMLElement | undefined;
+        if (!choice) continue;
+        if (choice.tagName === "INPUT") (choice as HTMLInputElement).click();
+        else choice.click();
+      }
+      for (const select of Array.from(document.querySelectorAll("form select, select[name='id'], select[name*='option' i], select[name*='size' i]"))) {
+        const el = select as HTMLSelectElement;
+        if (el.value) continue;
+        const option = Array.from(el.options).find((item) => item.value && !item.disabled);
+        if (option) el.value = option.value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    })
+    .catch(() => undefined);
+  await pickSizeOption(page);
+}
+
 export async function variantLooksSelected(page: Page): Promise<boolean> {
   const selected = await page
     .evaluate(() => {
@@ -156,7 +209,35 @@ export async function variantLooksSelected(page: Page): Promise<boolean> {
         "button[name='add'], [data-testid='add-to-cart'], [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button'], form[data-testid='product-form'] button[type='submit']",
       );
       const addText = add?.textContent ?? "";
-      if (/select a size/i.test(addText)) return false;
+      if (/select a size|select a|choose a/i.test(addText)) return false;
+      const groups = Array.from(document.querySelectorAll("fieldset, .product-form__input, [data-option]")).filter((group) => {
+        const text = `${(group as HTMLElement).innerText ?? ""}`;
+        return /size|color|colour|finish|length|width|option/i.test(text) || group.querySelector("input[type='radio'], select, [role='radio']");
+      });
+      if (groups.length > 0) {
+        const incomplete = groups.some((group) => {
+          const checked = group.querySelector("input[type='radio']:checked, input[type='checkbox']:checked, [aria-checked='true'], [aria-pressed='true'], [class*='selected' i], select");
+          if (!checked) {
+            const hasControl = group.querySelector("input[type='radio'], input[type='checkbox'], select, [role='radio'], [role='option']");
+            if (hasControl) return true;
+            const hidden = document.querySelector("#variant, input[name='id'], input[name='variant']") as HTMLInputElement | null;
+            return !(hidden && hidden.value);
+          }
+          if (checked instanceof HTMLSelectElement) return !checked.value;
+          return false;
+        });
+        if (incomplete) return false;
+        const selectable = groups.filter((group) => group.querySelector("input[type='radio'], input[type='checkbox'], select, [role='radio'], [role='option']"));
+        if (selectable.length > 0) {
+          return selectable.every((group) => {
+            const checked = group.querySelector("input[type='radio']:checked, input[type='checkbox']:checked, [aria-checked='true'], [aria-pressed='true'], [class*='selected' i]");
+            if (checked) return true;
+            const select = group.querySelector("select") as HTMLSelectElement | null;
+            return Boolean(select?.value);
+          });
+        }
+        return true;
+      }
       const sizeChosen = Boolean(
         document.querySelector(
           "fieldset input[type='radio']:checked, fieldset input[type='checkbox']:checked, [data-testid^='pdp-size-'][aria-checked='true'], [data-testid^='pdp-size-'][aria-pressed='true'], [data-testid*='size'][class*='selected' i], [data-testid*='size'][class*='active' i], label[class*='selected' i], label[class*='active' i], [aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked",
@@ -190,6 +271,7 @@ export async function selectVariant(page: Page, platform: ScanPlatform): Promise
   if (!(await productPageReached(page))) {
     throw new Error(inconclusiveMessage("A product page was not reached, so a variant could not be selected."));
   }
+  await selectAllOptionGroups(page);
   if (platform === "fixture") {
     const select = page.getByTestId("variant-select");
     if (await select.isVisible().catch(() => false)) {
@@ -413,14 +495,24 @@ async function drawerHasLineItem(page: Page): Promise<boolean> {
         };
         const nodes = Array.from(
           document.querySelectorAll(
-            "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i], [data-testid='cart-notification'], [class*='bag-drawer' i], [data-testid='bag-drawer'], [role='dialog'], [aria-modal='true'], aside, [class*='drawer' i], [id*='drawer' i], [class*='mini-cart' i], [class*='cart-panel' i]",
+            "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i], [data-testid='cart-notification'], [class*='bag-drawer' i], [data-testid='bag-drawer'], [role='dialog'], [aria-modal='true'], aside, [class*='drawer' i], [id*='drawer' i], [class*='mini-cart' i], [class*='cart-panel' i], [class*='CartDrawer' i], [id*='CartDrawer' i]",
           ),
         );
-        return nodes.some((node) => {
+        const extras = Array.from(document.querySelectorAll("body *")).filter((node) => {
+          const el = node as HTMLElement;
+          const style = getComputedStyle(el);
+          if (style.position !== "fixed" && style.position !== "sticky") return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width >= 160 && rect.height >= 120;
+        });
+        return [...nodes, ...extras].some((node) => {
           const el = node as HTMLElement;
           if (el.hidden) return false;
           if (!visible(el)) return false;
-          return looksReal(el.innerText || "");
+          const text = el.innerText || "";
+          if (!looksReal(text)) return false;
+          if (extras.includes(node) && !/qty|quantity|remove|cart|bag|basket/i.test(text)) return false;
+          return true;
         });
       },
       { productTitle: title },
@@ -447,7 +539,7 @@ export async function closeCartDrawer(page: Page): Promise<void> {
   }
 }
 
-async function addLooksLoading(page: Page): Promise<boolean> {
+export async function addLooksLoading(page: Page): Promise<boolean> {
   const buttonText = await page
     .locator("form[data-testid='product-form'] button[type='submit'], form#product-form button[type='submit'], button[name='add'], [data-testid='add-to-cart']")
     .first()

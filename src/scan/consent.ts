@@ -9,11 +9,12 @@ const CONSENT_DISMISS = `(() => {
   const state = window;
   state.__cpConsentDismissals = state.__cpConsentDismissals || [];
   state.__cpConsentAttempts = state.__cpConsentAttempts || 0;
-  const reject = /reject optional|reject all|decline|necessary only|only necessary|necessary cookies only|necessary cookies|only essential|essential only|essential cookies|accept only essential|accept essential|confirm my choices/i;
+  const reject = /reject optional|reject all|\breject\b|decline|necessary only|only necessary|necessary cookies only|necessary cookies|only essential|essential only|essential cookies|accept only essential|accept essential|confirm my choices|use necessary|necessary only/i;
   const close = /^(close|dismiss|×|✕|x)$/i;
   const closeAria = /close|dismiss/i;
   const accept = /accept all cookies|accept all|accept|got it|allow all|i agree/i;
-  const settings = /cookie settings|cookies settings|manage cookies|customize/i;
+  const settings = /cookie settings|cookies settings|manage cookies|manage preferences|manage|customize/i;
+  const popupDismiss = /no,?\s*thanks|maybe later|continue without|not now|no thank/i;
   const consentHint = /cookie|consent|privacy|onetrust|cookiebot|didomi|truste|shopify-pc/i;
   const visible = (el) => {
     if (!el || !el.getBoundingClientRect) return false;
@@ -58,7 +59,7 @@ const CONSENT_DISMISS = `(() => {
   const pick = (container, allowClose) => {
     const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
     const match = (pattern) => buttons.find((node) => pattern.test(labelOf(node)));
-    return match(reject) || (allowClose ? match(close) : null) || match(accept) || match(settings) || null;
+    return match(reject) || match(settings) || (allowClose ? match(close) : null) || match(accept) || null;
   };
   const containersIn = (doc) => {
     const found = [];
@@ -113,7 +114,7 @@ const CONSENT_DISMISS = `(() => {
     }
     return "";
   };
-  if (state.__cpConsentAttempts >= 3) return "";
+  if (state.__cpConsentAttempts >= 6) return "";
   if (state.__cpConsentDone) {
     const stillVisible = containersIn(document).some((container) => containerVisible(container) && container.getAttribute("data-cp-consent-dismissed") !== "1");
     if (!stillVisible) return "";
@@ -122,16 +123,28 @@ const CONSENT_DISMISS = `(() => {
   const main = dismissDoc(document, false);
   if (main) return main;
   const popup = (() => {
-    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i], [class*='overlay' i]"));
+    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i], [class*='overlay' i], [class*='klaviyo' i], [id*='klaviyo' i], [class*='privy' i], [id*='privy' i], [class*='justuno' i], [class*='attentive' i], [id*='attentive' i], [class*='omnisend' i], [id*='omnisend' i], form[action*='email' i]"));
     for (const container of dialogs) {
       if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
       const marker = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "") + " " + (container.textContent || "")).slice(0, 400);
-      if (consentHint.test(marker)) continue;
+      const emailField = container.querySelector && container.querySelector("input[type='email'], input[name*='email' i]");
+      const marketing = /newsletter|signup|sign up|% off|email|klaviyo|privy|justuno|attentive|omnisend|subscribe/i.test(marker) || Boolean(emailField);
+      if (consentHint.test(marker) && !marketing) continue;
       if (!containerVisible(container)) continue;
       if (/cart|bag|basket/i.test(marker) && !/explore this product|newsletter|signup|sign up/i.test(marker)) continue;
       const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
-      const button = buttons.find((node) => close.test(labelOf(node)) || closeAria.test(node.getAttribute("aria-label") || ""));
-      if (!button) continue;
+      const button = buttons.find((node) => popupDismiss.test(labelOf(node))) || buttons.find((node) => close.test(labelOf(node)) || closeAria.test(node.getAttribute("aria-label") || ""));
+      if (!button) {
+        if (marketing && containerVisible(container)) {
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          const label = "popup:Escape";
+          if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
+          state.__cpConsentAttempts += 1;
+          record(label);
+          return label;
+        }
+        continue;
+      }
       const label = "popup:" + (labelOf(button) || button.getAttribute("aria-label") || "Dismiss");
       if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
       state.__cpConsentAttempts += 1;
@@ -160,20 +173,27 @@ const CONSENT_OBSERVER = `(() => {
   state.__cpConsentWatch = true;
   const started = Date.now();
   let timer = 0;
+  let queued = 0;
   const stop = () => {
     if (timer) clearInterval(timer);
     timer = 0;
+    if (queued) clearTimeout(queued);
+    queued = 0;
     if (state.__cpConsentObserver) state.__cpConsentObserver.disconnect();
   };
   const tick = () => {
-    if (Date.now() - started > 10000 || state.__cpConsentAttempts >= 3) {
+    if (Date.now() - started > 8000 || state.__cpConsentAttempts >= 6) {
       stop();
       return;
     }
     ${CONSENT_DISMISS};
   };
   const observer = new MutationObserver(() => {
-    tick();
+    if (queued) return;
+    queued = setTimeout(() => {
+      queued = 0;
+      tick();
+    }, 150);
   });
   state.__cpConsentObserver = observer;
   const start = () => {
@@ -185,7 +205,7 @@ const CONSENT_OBSERVER = `(() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
   else start();
   timer = setInterval(tick, 500);
-  setTimeout(stop, 10000);
+  setTimeout(stop, 8000);
 })();`;
 
 function cleanLabel(label: string): string {

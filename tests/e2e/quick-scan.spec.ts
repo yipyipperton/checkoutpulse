@@ -566,3 +566,69 @@ test("stops at the cart with an informational robots outcome after checking earl
     await fixture.close();
   }
 });
+
+test("two sequential scans in one process do not share cookies", async () => {
+  const before = (await (await fetch("http://127.0.0.1:4173/api/sessions")).json()) as { sessions: Array<{ id: string; itemCount: number }> };
+  const beforeFilled = before.sessions.filter((item) => item.itemCount > 0).length;
+  const first = await runQuickScan({ url: BASE, allowLoopback: true, viewports: ["desktop"] });
+  const mid = (await (await fetch("http://127.0.0.1:4173/api/sessions")).json()) as { sessions: Array<{ id: string; itemCount: number }> };
+  const second = await runQuickScan({ url: BASE, allowLoopback: true, viewports: ["desktop"] });
+  const after = (await (await fetch("http://127.0.0.1:4173/api/sessions")).json()) as { sessions: Array<{ id: string; itemCount: number }> };
+
+  expect(first.checkoutReached).toBe(true);
+  expect(second.checkoutReached).toBe(true);
+  expect(mid.sessions.filter((item) => item.itemCount > 0).length).toBe(beforeFilled + 1);
+  expect(after.sessions.filter((item) => item.itemCount > 0).length).toBe(beforeFilled + 2);
+});
+
+test("fails a discontinued product page instead of marking it passed", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/products/gone-robe",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).not.toBe("passed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).not.toBe("passed");
+});
+
+test("selects every required option group on a bundle-style product", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=bundle_options`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("closes a marketing email popup with No thanks or Close", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=email_popup`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks.some((label) => /no thanks|close/i.test(label))).toBe(true);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /non-consent popup/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("prefers reject after opening a manage-cookies path", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_manage`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toContain("Reject all");
+  expect(clicks.clicks).not.toContain("Accept All Cookies");
+  expect(report.checkoutReached).toBe(true);
+});

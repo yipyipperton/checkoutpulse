@@ -63,6 +63,7 @@ export interface QuickScanReport {
   viewports: ScanViewportResult[];
   issues: ScanIssue[];
   notes: string[];
+  debug?: string[];
   limitations: string[];
   mobile?: {
     ran: boolean;

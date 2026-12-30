@@ -66,10 +66,25 @@ export function productPage(failQuery: string): string {
   const fakeCartMatch = /\bfake_cart_match\b/.test(failQuery);
   const quickViewAdd = /\bquick_view_add\b/.test(failQuery);
   const fakeShopify = /\bfake_shopify\b/.test(failQuery);
+  const emailPopup = /\bemail_popup\b/.test(failQuery);
+  const bundleOptions = /\bbundle_options\b/.test(failQuery);
+  const consentManage = /\bconsent_manage\b/.test(failQuery);
   const genericClose = /\bgeneric_close\b/.test(failQuery);
   const slowStore = /\bslow_store\b/.test(failQuery);
   const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
-  const variantFields = gymsharkSizes
+  const variantFields = bundleOptions
+    ? `<fieldset class="size-options" aria-label="Robe size">
+            <legend>Robe size</legend>
+            <label><input type="radio" name="robe-size" value="s" /> S</label>
+            <label><input type="radio" name="robe-size" value="m" /> M</label>
+          </fieldset>
+          <fieldset class="size-options" aria-label="Slipper size">
+            <legend>Slipper size</legend>
+            <label><input type="radio" name="slipper-size" value="8" /> 8</label>
+            <label><input type="radio" name="slipper-size" value="9" /> 9</label>
+          </fieldset>
+          <input type="hidden" id="variant" name="variant" value="" />`
+    : gymsharkSizes
     ? `<fieldset class="size-options" aria-label="Size">
             <legend>Select a size</legend>
             <input type="radio" id="size-xs" class="sr-only" />
@@ -134,6 +149,8 @@ export function productPage(failQuery: string): string {
     ${consentShadow ? `<div id="consent-shadow-host" data-testid="consent-shadow"></div>` : ""}
     ${sandboxFrame ? `<iframe sandbox src="about:blank" title="pixel sandbox" style="width:1px;height:1px;border:0"></iframe>` : ""}
     ${fakeShopify ? `<link rel="stylesheet" href="https://cdn.shopify.com/s/files/1/0000/0000/t/1/assets/theme.css" />` : ""}
+    ${emailPopup ? `<div id="klaviyo-popup" class="klaviyo-form" role="dialog" aria-label="20% off" style="position:fixed;inset:18%;background:#fff;z-index:48;padding:16px"><p>Get 20% off</p><input type="email" placeholder="Email" /><button type="button" id="email-close" aria-label="Close">×</button><a href="#" id="email-nothanks">No thanks</a></div>` : ""}
+    ${consentManage ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-manage">Accept All Cookies</button><button type="button" id="consent-manage">Manage</button><button type="button" id="consent-reject-manage" hidden>Reject all</button></div>` : ""}
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
@@ -199,6 +216,37 @@ export function productPage(failQuery: string): string {
         document.getElementById('explore-dismiss')?.addEventListener('click', () => {
           fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Dismiss' }) });
           document.getElementById('explore-popup')?.remove();
+        });
+      }
+      if (/\\bbundle_options\\b/.test(fail)) {
+        const syncBundle = () => {
+          const robe = document.querySelector('input[name="robe-size"]:checked');
+          const slipper = document.querySelector('input[name="slipper-size"]:checked');
+          const variant = document.getElementById('variant');
+          if (variant) variant.value = robe && slipper ? (robe.value + '-' + slipper.value) : '';
+        };
+        document.querySelectorAll('input[name="robe-size"], input[name="slipper-size"]').forEach((input) => input.addEventListener('change', syncBundle));
+      }
+      if (/\\bemail_popup\\b/.test(fail)) {
+        const closeEmail = (label) => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label }) });
+          document.getElementById('klaviyo-popup')?.remove();
+        };
+        document.getElementById('email-close')?.addEventListener('click', () => closeEmail('Close'));
+        document.getElementById('email-nothanks')?.addEventListener('click', (event) => { event.preventDefault(); closeEmail('No thanks'); });
+      }
+      if (/\\bconsent_manage\\b/.test(fail)) {
+        document.getElementById('consent-manage')?.addEventListener('click', () => {
+          const reject = document.getElementById('consent-reject-manage');
+          if (reject) reject.hidden = false;
+        });
+        document.getElementById('consent-reject-manage')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Reject all' }) });
+          document.querySelector('[data-testid="consent-banner"]')?.remove();
+        });
+        document.getElementById('consent-accept-manage')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept All Cookies' }) });
+          document.querySelector('[data-testid="consent-banner"]')?.remove();
         });
       }
       if (/\\bquick_view_add\\b/.test(fail)) {

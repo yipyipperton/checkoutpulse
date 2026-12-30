@@ -38,17 +38,33 @@ export async function inspectVisitedPage(
   const realBroken = brokenImages.filter(
     (src) => !abortLog?.has(src) && !(storeHost && isBenignThirdPartyNoise(src, storeHost)),
   );
-  if (realBroken.length > 0) {
+  const productBroken = realBroken.filter((src) => /product|pdp|featured|gallery/i.test(src) || (storeHost && src.includes(storeHost) && /\/products?\//i.test(src)));
+  const otherBroken = realBroken.filter((src) => !productBroken.includes(src));
+  if (productBroken.length > 0) {
     issues.push(
       issue({
         check: "broken_image",
         severity: "warning",
         stepId,
         viewport,
-        message: `${realBroken.length} image(s) on this page appear broken.`,
+        message: `${productBroken.length} image(s) on this page appear broken.`,
         probableCause: "The image URL may be missing, blocked, or returning an error. This is a likely cause, not a confirmed one.",
         suggestedFix: ["Open the image URL directly.", "Check CDN and theme asset paths."],
-        evidence: realBroken,
+        evidence: productBroken,
+      }),
+    );
+  }
+  if (otherBroken.length > 0) {
+    issues.push(
+      issue({
+        check: "broken_image",
+        severity: "info",
+        stepId,
+        viewport,
+        message: `${otherBroken.length} non-product image(s) looked missing or malformed.`,
+        probableCause: "Theme icons, tracking pixels, and third-party images often 404 without affecting checkout.",
+        suggestedFix: ["Ignore these unless a main product image is missing."],
+        evidence: otherBroken,
       }),
     );
   }
@@ -154,7 +170,45 @@ export function networkIssues(
     storeHost,
   );
   const httpSplit = partitionNetworkEvidence(clean(httpErrors), storeHost);
-  const failedSplit = partitionNetworkEvidence(clean(failedRequests), storeHost);
+  const certWarnings = clean(failedRequests).filter((entry) => /ERR_CERT|certificate/i.test(entry));
+  const failedSplit = partitionNetworkEvidence(
+    clean(failedRequests).filter((entry) => !/ERR_CERT|certificate/i.test(entry)),
+    storeHost,
+  );
+  const certHost = (entry: string) => entry.match(/https?:\/\/([^/\s]+)/i)?.[1]?.toLowerCase();
+  const foreignCerts = certWarnings.filter((entry) => {
+    const host = certHost(entry);
+    return Boolean(host && storeHost && host !== storeHost.toLowerCase());
+  });
+  const storeCerts = certWarnings.filter((entry) => !foreignCerts.includes(entry));
+  if (storeCerts.length > 0) {
+    issues.push(
+      issue({
+        check: "failed_request",
+        severity: "error",
+        stepId,
+        viewport,
+        message: `${storeCerts.length} certificate error(s) came from the store host.`,
+        probableCause: "The store host presented a certificate the browser rejected.",
+        suggestedFix: ["Renew or correct the certificate on the store host."],
+        evidence: storeCerts.slice(0, 6),
+      }),
+    );
+  }
+  if (foreignCerts.length > 0) {
+    issues.push(
+      issue({
+        check: "failed_request",
+        severity: "warning",
+        stepId,
+        viewport,
+        message: `${foreignCerts.length} certificate error(s) came from another host or subdomain.`,
+        probableCause: "A related subdomain or third-party host presented a certificate the browser rejected.",
+        suggestedFix: ["Check the certificate on that host.", "Keep checkout on the main store host."],
+        evidence: foreignCerts.slice(0, 6),
+      }),
+    );
+  }
   if (mixedConsole.length > 0) {
     issues.push(
       issue({
@@ -349,7 +403,7 @@ export function blockedIssue(message: string, viewport: ScanViewport | "all"): S
 }
 
 function jsErrorHasFirstPartyStack(entry: string, storeHost: string): boolean {
-  if (/web-pixels|web_pixels|shopifycloud\/web-pixels|\/wpm@|sandbox/i.test(entry)) return false;
+  if (/web-pixels|web_pixels|shopifycloud\/web-pixels|\/wpm@|sandbox|consent-tracking|trekkie|shop_events|shop-events/i.test(entry)) return false;
   const urls = entry.match(/https?:\/\/[^\s)]+/gi) ?? [];
   if (urls.length === 0) return false;
   return urls.some((url) => {

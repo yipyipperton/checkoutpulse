@@ -4,6 +4,7 @@ import { parseRobots, pathAllowed } from "../safety/robots.js";
 import { assertPublicScanUrl, fetchPublic } from "../safety/ssrf.js";
 import { VERSION } from "../version.js";
 import {
+  addLooksLoading,
   cartHasVisibleEvidence,
   clickAddToCart,
   checkoutLooksReached,
@@ -11,6 +12,7 @@ import {
   gotoWithAbortRetry,
   openCart,
   openCheckout,
+  pdpLooksPurchasable,
   productPageReached,
   recalledCartEvidence,
   selectVariant,
@@ -22,7 +24,7 @@ import {
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
 import { classifyStepError, inconclusiveMessage, plainStepError } from "./classify.js";
 import { dismissConsent, isScannerInjectedError, startConsentWatcher, takeConsentDismissals } from "./consent.js";
-import { confirmShopifyCartJs, detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
+import { confirmShopifyCartJs, detectPlatform, findAlternativeProductUrl, findProductUrl, listProductCandidates } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
 import {
   blockedIssue,
@@ -34,7 +36,7 @@ import {
   resetScanIssues,
   robotsStopIssue,
 } from "./inspect.js";
-import { closeScanBrowser, isServerlessRuntime, launchScanBrowser } from "./launch.js";
+import { closeScanBrowser, launchScanBrowser } from "./launch.js";
 import {
   ROBOTS_CART_STOP_MESSAGE,
   ROBOTS_CHECKOUT_STOP_MESSAGE,
@@ -156,32 +158,55 @@ async function raceDeadline<T>(work: Promise<T>, ms: number, signal: AbortSignal
   }
 }
 
-async function screenshotJpeg(page: Page, timings?: { screenshotMs: number }, signal?: AbortSignal): Promise<string | undefined> {
+async function screenshotJpeg(
+  page: Page,
+  timings?: { screenshotMs: number },
+  signal?: AbortSignal,
+  debug?: string[],
+  label = "screenshot",
+): Promise<string | undefined> {
   const started = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (page.isClosed()) return undefined;
+    if (page.isClosed()) {
+      debug?.push(`${label}: page was closed`);
+      return undefined;
+    }
     const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
+    let failure = "";
     const shot = page
       .screenshot({
         type: "jpeg",
         quality: 22,
         fullPage: false,
         animations: "disabled",
-        timeout: 1000,
+        timeout: 2500,
         clip: { x: 0, y: 0, width: viewport.width, height: viewport.height },
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        failure = err instanceof Error ? err.message : String(err);
+        return undefined;
+      });
     const buf = await Promise.race([
       shot,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 1200);
-        signal?.addEventListener("abort", () => resolve(undefined), { once: true });
+        timer = setTimeout(() => {
+          failure = failure || "screenshot timed out";
+          resolve(undefined);
+        }, 2800);
+        signal?.addEventListener("abort", () => {
+          failure = failure || "scan aborted before the screenshot finished";
+          resolve(undefined);
+        }, { once: true });
       }),
     ]);
-    if (!buf) return undefined;
+    if (!buf) {
+      debug?.push(`${label}: ${failure || "screenshot returned no image"}`);
+      return undefined;
+    }
     return `data:image/jpeg;base64,${buf.toString("base64")}`;
-  } catch {
+  } catch (err) {
+    debug?.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     return undefined;
   } finally {
     if (timer) clearTimeout(timer);
@@ -351,7 +376,7 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
 function stepTimeout(id: ScanStepId, viewport: ScanViewport): number {
   if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
   if (id === "open_cart") return 14_000;
-  if (id === "add_to_cart") return viewport === "mobile" ? 16_000 : 12_000;
+  if (id === "add_to_cart") return 16_000;
   if (id === "select_variant") return viewport === "mobile" ? 12_000 : 10_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
@@ -372,13 +397,16 @@ async function runViewport(
   contexts: BrowserContext[],
   productUrlRef: { value?: string },
   timings: { screenshotMs: number; inspectMs: number; robotsMs: number },
+  debug: string[],
   stepLimit?: ScanStepId[],
 ): Promise<ScanViewportResult> {
   const size = viewport === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 };
   const context = await browser.newContext({
     viewport: size,
     userAgent: SCAN_USER_AGENT,
+    acceptDownloads: false,
   });
+  await context.clearCookies().catch(() => undefined);
   contexts.push(context);
   const abortLog = new AbortLog();
   await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog);
@@ -399,7 +427,7 @@ async function runViewport(
     }
   };
   const recordConsent = async () => {
-    await withTimeout(dismissConsent(page), 1500, signal);
+    await withTimeout(dismissConsent(page), 2500, signal);
     await withTimeout(flushConsent(), 1000, signal);
   };
   const stopConsentWatcher = await startConsentWatcher(page);
@@ -488,16 +516,36 @@ async function runViewport(
         !signal.aborted &&
         (id === "open_store" || id === "find_product") &&
         !(await withTimeout(detectCaptcha(page), 500, signal)) &&
-        (await withTimeout(pageLooksUsable(page), 500, signal))
+        (await withTimeout(pageLooksUsable(page), 500, signal)) &&
+        (id !== "find_product" || ((await withTimeout(productPageReached(page), 1500, signal)) && (await withTimeout(pdpLooksPurchasable(page), 1500, signal))?.ok))
       ) {
         status = "passed";
         error = undefined;
+      } else if (
+        timedOut &&
+        id === "add_to_cart" &&
+        (await withTimeout(addLooksLoading(page), 400, signal)) &&
+        !((recalledCartEvidence(page) ?? 0) > 0) &&
+        !(await withTimeout(cartHasVisibleEvidence(page), 500, signal))
+      ) {
+        status = "failed";
+        error = "Add to cart stayed in a loading state and the cart stayed empty.";
+        halted = true;
       } else if (
         timedOut &&
         !signal.aborted &&
         id === "select_variant" &&
         (await withTimeout(productPageReached(page), 800, signal)) &&
         (await withTimeout(variantLooksSelected(page), 800, signal))
+      ) {
+        status = "passed";
+        error = undefined;
+      } else if (
+        status !== "blocked" &&
+        status !== "stopped" &&
+        (id === "add_to_cart" || id === "open_cart") &&
+        !(await withTimeout(detectCaptcha(page), 500, signal)) &&
+        ((recalledCartEvidence(page) ?? 0) > 0 || (await withTimeout(cartHasVisibleEvidence(page), 800, signal)))
       ) {
         status = "passed";
         error = undefined;
@@ -534,13 +582,13 @@ async function runViewport(
       }
     }
     await page.waitForLoadState("domcontentloaded", { timeout: 800 }).catch(() => undefined);
-    const shotPromise = screenshotJpeg(page, timings, signal);
+    const shotPromise = screenshotJpeg(page, timings, signal, debug, `${viewport} ${id}`);
     const sliced = sliceCapture(capture, marks);
     const durationMs = Date.now() - started;
     let screenshot = await shotPromise;
-    if (!screenshot) {
-      await page.waitForLoadState("domcontentloaded", { timeout: 600 }).catch(() => undefined);
-      screenshot = await screenshotJpeg(page, timings, signal);
+    if (!screenshot && !signal.aborted && !(debug ?? []).some((entry) => entry.startsWith(`${viewport} ${id}:`) && /timed out/i.test(entry))) {
+      await page.waitForLoadState("domcontentloaded", { timeout: 400 }).catch(() => undefined);
+      screenshot = await screenshotJpeg(page, timings, signal, debug, `${viewport} ${id} retry`);
     }
     const step: ScanStep = {
       id,
@@ -600,25 +648,31 @@ async function runViewport(
   });
 
   await runStep("find_product", async () => {
-    const productUrl =
+    const candidates =
       viewport === "mobile" && productUrlRef.value
-        ? productUrlRef.value
-        : await findProductUrl(page, target, platformRef.value, allowLoopback);
-    if (!productUrl) throw new Error(inconclusiveMessage("Could not find a product link on this store."));
-    const next = new URL(productUrl);
-    if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache, robotsPolicy, timings))) {
-      throw Object.assign(new Error(`robots.txt disallows ${next.pathname}.`), { blocked: true });
+        ? [productUrlRef.value]
+        : await listProductCandidates(page, target, platformRef.value, allowLoopback);
+    if (candidates.length === 0) throw new Error(inconclusiveMessage("Could not find a product link on this store."));
+    let lastReason = "A product page was not reached.";
+    for (const productUrl of candidates.slice(0, 3)) {
+      const next = new URL(productUrl);
+      if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache, robotsPolicy, timings))) {
+        throw Object.assign(new Error(`robots.txt disallows ${next.pathname}.`), { blocked: true });
+      }
+      if (page.url() !== productUrl) {
+        if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
+        await gotoUsable(page, productUrl, SCAN_NAV_TIMEOUT_MS);
+        pagesVisited.count += 1;
+      }
+      const purchasable = await pdpLooksPurchasable(page);
+      if ((await productPageReached(page)) && purchasable.ok) {
+        productUrlRef.value = page.url();
+        await recordConsent();
+        return;
+      }
+      lastReason = purchasable.reason ?? "A product page was not reached.";
     }
-    if (page.url() !== productUrl) {
-      if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
-      await gotoUsable(page, productUrl, SCAN_NAV_TIMEOUT_MS);
-      pagesVisited.count += 1;
-    }
-    productUrlRef.value = page.url();
-    if (!(await productPageReached(page))) {
-      throw new Error(inconclusiveMessage("A product page was not reached."));
-    }
-    await recordConsent();
+    throw new Error(lastReason);
   });
 
   await runStep("select_variant", async () => {
@@ -671,7 +725,7 @@ async function runViewport(
             : "robots.txt disallows the cart page. /cart.js did not confirm items, so the scan relied on the product-page cart signal.",
         );
       } else {
-        const drawer = await cartHasVisibleEvidence(page);
+        const drawer = (await cartHasVisibleEvidence(page)) || ((recalledCartEvidence(page) ?? 0) > 0);
         notes.push(
           drawer
             ? "Cart was confirmed from the cart drawer because robots.txt disallows the cart page."
@@ -692,7 +746,7 @@ async function runViewport(
 
   const cartStep = steps.find((step) => step.id === "open_cart");
   if (cartStep && !cartStep.screenshotJpeg && cartStep.status !== "skipped") {
-    cartStep.screenshotJpeg = await screenshotJpeg(page, timings, signal);
+    cartStep.screenshotJpeg = await screenshotJpeg(page, timings, signal, debug, `${viewport} open_cart retry`);
   }
 
   await runStep("open_checkout", async () => {
@@ -755,6 +809,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   ];
 
   const timings = { launchMs: 0, screenshotMs: 0, robotsMs: 0, inspectMs: 0 };
+  const debug: string[] = [];
   const startAllowed = await robotsAllows(target.toString(), allowLoopback, new Map(), robotsPolicy, timings);
   if (!startAllowed) {
     notes.push(`robots.txt disallows ${target.pathname || "/"}.`);
@@ -781,9 +836,10 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   }, Math.max(0, desktopDeadline - Date.now()));
   let pagesVisited = 0;
   let results: ScanViewportResult[] = [];
+  let browser: Browser | undefined;
   try {
     const launchStarted = Date.now();
-    const browser = await Promise.race([
+    browser = await Promise.race([
       launchScanBrowser(),
       new Promise<never>((_, reject) => {
         const fail = () => reject(new Error("Scan ran out of time before the browser started."));
@@ -829,6 +885,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
           viewportContexts,
           productUrlRef,
           timings,
+          debug,
         );
         if (viewport === "desktop" && viewports.includes("mobile")) {
           const capMs = Math.max(1000, desktopDeadline - Date.now() + 2500);
@@ -871,7 +928,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
     clearTimeout(timer);
     clearTimeout(desktopTimer);
     await Promise.all([...contexts, ...desktopContexts].map((context) => context.close().catch(() => undefined)));
-    if (!isServerlessRuntime()) await closeScanBrowser();
+    if (browser) await closeScanBrowser(browser);
   }
 
   const mobileRan = results.some((result) => result.viewport === "mobile" && !result.skipped && result.steps.length > 0);
@@ -928,6 +985,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
     viewports: results,
     issues,
     notes,
+    debug,
     limitations: [
       "The public scan stops when checkout is reached. It does not fill contact details, apply coupons, or pay.",
       "A full checkout audit requires store-owner authorization and the CLI or Docker runner.",

@@ -92,21 +92,17 @@ async function launchFreshBrowser(): Promise<Browser> {
   });
 }
 
-const sharedGate = createLaunchGate(launchFreshBrowser);
-
 export async function launchScanBrowser(): Promise<Browser> {
-  return sharedGate.getBrowser();
+  return launchFreshBrowser();
 }
 
 export function resetScanBrowserGate(): void {
-  sharedGate.reset();
   executablePathPromise = undefined;
 }
 
-export async function closeScanBrowser(): Promise<void> {
-  const browser = sharedGate.peek();
-  if (browser) await browser.close().catch(() => undefined);
-  resetScanBrowserGate();
+export async function closeScanBrowser(browser?: Browser): Promise<void> {
+  if (!browser) return;
+  await browser.close().catch(() => undefined);
 }
 
 let activeScans = 0;

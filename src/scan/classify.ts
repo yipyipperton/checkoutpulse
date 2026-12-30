@@ -51,6 +51,11 @@ const BENIGN_THIRD_PARTY = [
   /criteo\.net/i,
   /turnstile/i,
   /challenges\.cloudflare\.com/i,
+  /consent-tracking-api/i,
+  /consent-tracking/i,
+  /trekkie/i,
+  /shop_events/i,
+  /shop-events/i,
 ];
 
 export function hostnameOf(value: string): string | undefined {
@@ -100,7 +105,7 @@ export function classifyStepError(message: string): OutcomeKind {
   ) {
     return "inconclusive";
   }
-  if (/dead button|4\d\d|5\d\d|could not add|unavailable|error message|not reachable|cart stayed empty|loading state|add to cart failed/i.test(message)) {
+  if (/dead button|4\d\d|5\d\d|could not add|unavailable|no longer available|error message|not reachable|cart stayed empty|loading state|add to cart failed|product page returned/i.test(message)) {
     return "failed";
   }
   return "inconclusive";

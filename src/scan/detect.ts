@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
 import { fetchPublic } from "../safety/ssrf.js";
-import { pickGenericProductUrl, pickShopifyProduct, pickWooProduct, type ShopifyProduct, type WooProduct } from "./products.js";
+import { pickGenericProductUrl, pickWooProduct, rankGenericProductUrls, rankShopifyProducts, type ShopifyProduct, type WooProduct } from "./products.js";
 import type { ScanPlatform } from "./types.js";
 import { SCAN_USER_AGENT } from "./ua.js";
 
@@ -67,19 +67,28 @@ async function readJson(url: string, allowLoopback: boolean): Promise<unknown | 
   }
 }
 
+export async function listShopifyProductUrls(
+  current: URL,
+  allowLoopback = false,
+  excludeHandle?: string,
+): Promise<string[]> {
+  const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
+    | { products?: ShopifyProduct[] }
+    | undefined;
+  const products = (catalog?.products ?? []).filter((product) => product.handle && product.handle !== excludeHandle);
+  return rankShopifyProducts(products)
+    .slice(0, 3)
+    .map((picked) => new URL(`/products/${picked.handle}?variant=${picked.variantId}`, current.origin).toString());
+}
+
 export async function findAlternativeProductUrl(
   current: URL,
   currentUrl: string,
   allowLoopback = false,
 ): Promise<string | undefined> {
-  const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
-    | { products?: ShopifyProduct[] }
-    | undefined;
   const currentHandle = new URL(currentUrl).pathname.split("/").filter(Boolean).pop();
-  const products = (catalog?.products ?? []).filter((product) => product.handle && product.handle !== currentHandle);
-  const picked = pickShopifyProduct(products);
-  if (!picked) return undefined;
-  return new URL(`/products/${picked.handle}?variant=${picked.variantId}`, current.origin).toString();
+  const urls = await listShopifyProductUrls(current, allowLoopback, currentHandle);
+  return urls[0];
 }
 
 export async function findProductUrl(
@@ -92,14 +101,9 @@ export async function findProductUrl(
   if (platform === "fixture" && onProduct) return page.url();
 
   if (platform === "shopify") {
+    const urls = await listShopifyProductUrls(current, allowLoopback);
+    if (urls[0]) return urls[0];
     if (onProduct && /\/products\//i.test(page.url())) return page.url();
-    const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
-      | { products?: ShopifyProduct[] }
-      | undefined;
-    const picked = catalog?.products ? pickShopifyProduct(catalog.products) : undefined;
-    if (picked) {
-      return new URL(`/products/${picked.handle}?variant=${picked.variantId}`, current.origin).toString();
-    }
   }
 
   if (platform === "woocommerce") {
@@ -126,5 +130,33 @@ export async function findProductUrl(
       text: (anchor.textContent ?? "").trim(),
     })),
   );
-  return pickGenericProductUrl(candidates);
+  return rankGenericProductUrls(candidates)[0] ?? pickGenericProductUrl(candidates);
+}
+
+export async function listProductCandidates(
+  page: Page,
+  current: URL,
+  platform: ScanPlatform,
+  allowLoopback = false,
+): Promise<string[]> {
+  if (platform === "fixture") {
+    const first = await findProductUrl(page, current, platform, allowLoopback);
+    return first ? [first] : [];
+  }
+  if (platform === "shopify") {
+    const urls = await listShopifyProductUrls(current, allowLoopback);
+    if (urls.length > 0) return urls;
+  }
+  const first = await findProductUrl(page, current, platform, allowLoopback);
+  if (platform !== "shopify") {
+    const candidates = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("a[href]")).map((anchor) => ({
+        href: (anchor as HTMLAnchorElement).href,
+        text: (anchor.textContent ?? "").trim(),
+      })),
+    );
+    const ranked = rankGenericProductUrls(candidates).slice(0, 3);
+    if (ranked.length > 0) return ranked;
+  }
+  return first ? [first] : [];
 }

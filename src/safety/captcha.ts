@@ -23,6 +23,10 @@ export function rememberMainDocumentStatus(page: Page, status: number): void {
   mainDocumentStatus.set(page, status);
 }
 
+export function mainDocumentStatusOf(page: Page): number | undefined {
+  return mainDocumentStatus.get(page);
+}
+
 export function botProtectionMessage(): string {
   return "This store blocks automated visitors.";
 }

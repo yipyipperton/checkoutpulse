@@ -137,6 +137,7 @@ function renderReport(report) {
     ${stepsHtml}
     <h3>Issues</h3>
     ${issuesHtml}
+    ${(report.debug || []).length ? `<h3>Debug</h3><ul>${(report.debug || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}
     <p class="muted">${escapeHtml((report.limitations || []).join(" "))}</p>
   `;
 }

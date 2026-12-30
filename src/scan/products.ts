@@ -4,6 +4,9 @@ export interface ShopifyVariant {
   price?: string;
   requires_shipping?: boolean;
   title?: string;
+  option1?: string;
+  option2?: string;
+  option3?: string;
 }
 
 export interface ShopifyProduct {
@@ -11,6 +14,7 @@ export interface ShopifyProduct {
   handle?: string;
   product_type?: string;
   tags?: string[] | string;
+  options?: Array<{ name?: string; values?: string[] } | string>;
   variants?: ShopifyVariant[];
 }
 
@@ -23,11 +27,20 @@ export interface WooProduct {
   prices?: { price?: string };
 }
 
+export interface RankedShopifyProduct {
+  handle: string;
+  variantId: number;
+  title: string;
+  price: number;
+}
+
 const GIFT_CARD = /gift[\s-]?card|egift|e-gift/i;
 const SUBSCRIPTION = /subscription|subscribe|selling[\s-]?plan|recurring/i;
 const ACCESSORY = /accessor|sample|swatch|add-?on|sticker|care kit|gift wrap|shipping protection/i;
+const BUNDLE = /\bbundle\b|\bkit\b|\bset\b|gift[\s-]?card|subscription|sample|swatch/i;
 const FEATURED = /best[\s-]?seller|featured|popular/i;
-const MIN_CHECKOUT_PRICE = 25;
+const MIN_CHECKOUT_PRICE = 20;
+const MAX_CHECKOUT_PRICE = 150;
 
 function tagsOf(product: ShopifyProduct): string {
   if (Array.isArray(product.tags)) return product.tags.join(" ");
@@ -35,14 +48,21 @@ function tagsOf(product: ShopifyProduct): string {
 }
 
 export function isUnsuitableProductText(text: string): boolean {
-  return GIFT_CARD.test(text) || SUBSCRIPTION.test(text);
+  return GIFT_CARD.test(text) || SUBSCRIPTION.test(text) || BUNDLE.test(text);
 }
 
-function shopifyCandidate(product: ShopifyProduct): { handle: string; variantId: number; title: string; price: number; featured: boolean } | undefined {
+function optionGroupCount(product: ShopifyProduct): number {
+  if (Array.isArray(product.options) && product.options.length > 0) return product.options.length;
+  const variant = product.variants?.[0];
+  return [variant?.option1, variant?.option2, variant?.option3].filter(Boolean).length || 1;
+}
+
+function shopifyCandidate(product: ShopifyProduct): RankedShopifyProduct | undefined {
   const haystack = `${product.title ?? ""} ${product.handle ?? ""} ${product.product_type ?? ""} ${tagsOf(product)}`;
   if (!product.handle || isUnsuitableProductText(haystack) || ACCESSORY.test(haystack)) return undefined;
+  if (optionGroupCount(product) > 2) return undefined;
   const variant = (product.variants ?? []).find((item) => {
-    if (!item.id || item.available === false) return false;
+    if (!item.id || item.available !== true) return false;
     if (item.requires_shipping === false) return false;
     const price = Number(item.price ?? "0");
     return Number.isFinite(price) && price > 0;
@@ -53,16 +73,27 @@ function shopifyCandidate(product: ShopifyProduct): { handle: string; variantId:
     variantId: variant.id,
     title: product.title ?? product.handle,
     price: Number(variant.price ?? "0"),
-    featured: FEATURED.test(haystack),
   };
 }
 
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length === 0) return 0;
+  return sorted.length % 2 === 0 ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2 : (sorted[mid] ?? 0);
+}
+
+export function rankShopifyProducts(products: ShopifyProduct[]): RankedShopifyProduct[] {
+  const candidates = products.map(shopifyCandidate).filter((item): item is RankedShopifyProduct => Boolean(item));
+  const inRange = candidates.filter((item) => item.price >= MIN_CHECKOUT_PRICE && item.price <= MAX_CHECKOUT_PRICE);
+  const pool = inRange.length > 0 ? inRange : candidates.filter((item) => item.price >= MIN_CHECKOUT_PRICE);
+  const usable = pool.length > 0 ? pool : candidates;
+  const mid = median(usable.map((item) => item.price));
+  return [...usable].sort((a, b) => Math.abs(a.price - mid) - Math.abs(b.price - mid) || a.price - b.price);
+}
+
 export function pickShopifyProduct(products: ShopifyProduct[]): { handle: string; variantId: number; title: string } | undefined {
-  const candidates = products.map(shopifyCandidate).filter((item): item is NonNullable<typeof item> => Boolean(item));
-  const preferred = candidates.filter((item) => item.price >= MIN_CHECKOUT_PRICE);
-  const pool = preferred.length > 0 ? preferred : candidates;
-  pool.sort((a, b) => Number(b.featured) - Number(a.featured) || b.price - a.price);
-  const picked = pool[0];
+  const picked = rankShopifyProducts(products)[0];
   return picked ? { handle: picked.handle, variantId: picked.variantId, title: picked.title } : undefined;
 }
 
@@ -70,21 +101,25 @@ export function pickWooProduct(products: WooProduct[]): { url: string; title: st
   const ranked = products
     .map((product) => {
       const haystack = `${product.name ?? ""} ${product.permalink ?? ""}`;
-      const price = Number(product.prices?.price ?? "0");
-      return { product, haystack, price };
+      const raw = Number(product.prices?.price ?? "0");
+      const price = raw >= 200 ? raw / 100 : raw;
+      return { product, haystack, price, raw };
     })
     .filter(({ product, haystack, price }) => {
       if (!product.permalink || isUnsuitableProductText(haystack) || ACCESSORY.test(haystack)) return false;
       if (product.is_purchasable === false || product.is_in_stock === false) return false;
       if (product.prices?.price && (!Number.isFinite(price) || price <= 0)) return false;
       return true;
-    })
-    .sort((a, b) => {
-      const aOk = a.price >= MIN_CHECKOUT_PRICE || a.price === 0 ? 1 : 0;
-      const bOk = b.price >= MIN_CHECKOUT_PRICE || b.price === 0 ? 1 : 0;
-      return bOk - aOk || Number(b.product.type === "simple") - Number(a.product.type === "simple") || b.price - a.price;
     });
-  const picked = ranked[0]?.product;
+  const inRange = ranked.filter((item) => item.price === 0 || (item.price >= MIN_CHECKOUT_PRICE && item.price <= MAX_CHECKOUT_PRICE));
+  const pool = inRange.length > 0 ? inRange : ranked;
+  const mid = median(pool.map((item) => item.price).filter((price) => price > 0));
+  pool.sort((a, b) => {
+    const aSimple = Number(a.product.type === "simple");
+    const bSimple = Number(b.product.type === "simple");
+    return bSimple - aSimple || Math.abs(a.price - mid) - Math.abs(b.price - mid);
+  });
+  const picked = pool[0]?.product;
   return picked?.permalink ? { url: picked.permalink, title: picked.name ?? picked.permalink } : undefined;
 }
 
@@ -94,12 +129,13 @@ export function scoreProductCandidate(href: string, text: string): number {
   let score = 0;
   if (/\/products\/|\/product\//i.test(href)) score += 5;
   if (/shop|buy|add/i.test(text)) score += 1;
-  if (/sold[\s-]?out|unavailable/i.test(text)) score -= 4;
-  if (ACCESSORY.test(haystack)) score -= 6;
+  if (/sold[\s-]?out|unavailable|no longer available/i.test(text)) score -= 8;
+  if (ACCESSORY.test(haystack) || BUNDLE.test(haystack)) score -= 6;
   if (FEATURED.test(haystack)) score += 3;
   const price = Number((text.match(/\$?\s*(\d+(?:\.\d{2})?)/) ?? [])[1] ?? "");
   if (Number.isFinite(price) && price > 0 && price < MIN_CHECKOUT_PRICE) score -= 4;
-  if (Number.isFinite(price) && price >= MIN_CHECKOUT_PRICE) score += 2;
+  if (Number.isFinite(price) && price > MAX_CHECKOUT_PRICE) score -= 3;
+  if (Number.isFinite(price) && price >= MIN_CHECKOUT_PRICE && price <= MAX_CHECKOUT_PRICE) score += 3;
   return score;
 }
 
@@ -109,4 +145,12 @@ export function pickGenericProductUrl(candidates: { href: string; text: string }
     .filter((candidate) => candidate.score > 0)
     .sort((a, b) => b.score - a.score);
   return ranked[0]?.href;
+}
+
+export function rankGenericProductUrls(candidates: { href: string; text: string }[]): string[] {
+  return candidates
+    .map((candidate) => ({ ...candidate, score: scoreProductCandidate(candidate.href, candidate.text) }))
+    .filter((candidate) => candidate.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((candidate) => candidate.href);
 }

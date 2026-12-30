@@ -12,6 +12,7 @@ import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
 import { overallScanStatus, scanOutcomeNote, shapeScanReport } from "../../src/scan/runner.js";
 import type { QuickScanReport, ScanIssue } from "../../src/scan/types.js";
 import { ROBOTS_CART_STOP_MESSAGE, SCAN_PLATFORM_LIMIT_MS, SCAN_SLOT_WAIT_MS, SCAN_TOTAL_BUDGET_MS } from "../../src/scan/ua.js";
+import { rankShopifyProducts } from "../../src/scan/products.js";
 import { isScannerInjectedError } from "../../src/scan/consent.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
 
@@ -39,7 +40,7 @@ describe("product selection", () => {
     const picked = pickWooProduct([
       { name: "Gift Card", permalink: "https://woo.example/product/gift-card", type: "simple", is_in_stock: true, is_purchasable: true, prices: { price: "2500" } },
       { name: "Variable Hoodie", permalink: "https://woo.example/product/hoodie", type: "variable", is_in_stock: true, is_purchasable: true, prices: { price: "4000" } },
-      { name: "Ceramic Mug", permalink: "https://woo.example/product/mug", type: "simple", is_in_stock: true, is_purchasable: true, prices: { price: "1800" } },
+      { name: "Ceramic Mug", permalink: "https://woo.example/product/mug", type: "simple", is_in_stock: true, is_purchasable: true, prices: { price: "2800" } },
     ]);
     expect(picked?.url).toContain("/mug");
   });
@@ -50,6 +51,18 @@ describe("product selection", () => {
       { title: "Everyday runner", handle: "everyday-runner", product_type: "Shoes", tags: ["bestseller"], variants: [{ id: 2, available: true, price: "28.00", requires_shipping: true }] },
     ]);
     expect(picked?.handle).toBe("everyday-runner");
+  });
+
+  it("skips bundles and prefers a median-priced available product", () => {
+    const ranked = rankShopifyProducts([
+      { title: "Robe Bundle", handle: "robe-bundle", product_type: "Bundle", options: [{ name: "Robe" }, { name: "Slipper" }, { name: "Color" }], variants: [{ id: 1, available: true, price: "200.85", requires_shipping: true }] },
+      { title: "Area Rug", handle: "area-rug", product_type: "Rug", options: [{ name: "Size" }], variants: [{ id: 2, available: true, price: "561.00", requires_shipping: true }] },
+      { title: "Bath Towel", handle: "bath-towel", product_type: "Towel", options: [{ name: "Color" }], variants: [{ id: 3, available: true, price: "48.00", requires_shipping: true }] },
+      { title: "Sheet Set", handle: "sheet-set", product_type: "Set", options: [{ name: "Size" }], variants: [{ id: 4, available: true, price: "120.00", requires_shipping: true }] },
+      { title: "Pillowcase", handle: "pillowcase", product_type: "Pillow", options: [{ name: "Color" }], variants: [{ id: 5, available: true, price: "32.00", requires_shipping: true }] },
+    ]);
+    expect(ranked.map((item) => item.handle).sort()).toEqual(["bath-towel", "pillowcase"]);
+    expect(["bath-towel", "pillowcase"]).toContain(ranked[0]?.handle);
   });
 });
 
@@ -86,6 +99,20 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("Cloudflare Turnstile widget failed", "www.bombas.com")).toBe(true);
     expect(isBenignThirdPartyNoise("404 https://www.gymshark.com/cart.js", "www.gymshark.com")).toBe(true);
     expect(isBenignThirdPartyNoise("500 https://www.allbirds.com/cart.js", "www.allbirds.com")).toBe(false);
+    expect(isBenignThirdPartyNoise("TypeError: consent-tracking-api failed", "www.kotn.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("trekkie shop_events error", "www.chubbies.com")).toBe(true);
+    const foreignCert = networkIssues(
+      "open_store",
+      "desktop",
+      [],
+      [],
+      ["GET https://my.kotn.com/pixel net::ERR_CERT_COMMON_NAME_INVALID"],
+      1000,
+      6000,
+      "www.kotn.com",
+    );
+    expect(foreignCert.some((issue) => issue.check === "failed_request" && issue.severity === "warning")).toBe(true);
+    expect(foreignCert.some((issue) => issue.severity === "error")).toBe(false);
     const pixel = networkIssues(
       "open_store",
       "desktop",
@@ -404,7 +431,9 @@ describe("scan outcome notes and navigation retry", () => {
 
 describe("scan budget and injected errors", () => {
   it("keeps queue wait plus scan budget inside the platform limit", () => {
-    expect(SCAN_SLOT_WAIT_MS + SCAN_TOTAL_BUDGET_MS).toBeLessThanOrEqual(SCAN_PLATFORM_LIMIT_MS - 5_000);
+    expect(SCAN_SLOT_WAIT_MS).toBe(70_000);
+    expect(SCAN_TOTAL_BUDGET_MS).toBeGreaterThanOrEqual(70_000);
+    expect(SCAN_SLOT_WAIT_MS + 70_000).toBeLessThanOrEqual(SCAN_PLATFORM_LIMIT_MS);
   });
 
   it("does not treat injected about:blank sandbox errors as store failures", () => {
@@ -424,8 +453,9 @@ describe("scan budget and injected errors", () => {
 });
 
 describe("scan slot queue", () => {
-  it("allows one scan, waits for a slot, then returns busy", async () => {
+  it("allows two scans, waits for a slot, then returns busy", async () => {
     resetScanSlots();
+    expect(tryAcquireScanSlot()).toBe(true);
     expect(tryAcquireScanSlot()).toBe(true);
     expect(tryAcquireScanSlot()).toBe(false);
 

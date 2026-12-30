@@ -8,8 +8,9 @@ export const SCAN_PLATFORM_LIMIT_MS = 150_000;
 export const SCAN_STEP_TIMEOUT_MS = 7_000;
 export const SCAN_NAV_TIMEOUT_MS = 10_000;
 export const SCAN_SLOW_PAGE_MS = 6_000;
-export const SCAN_SLOT_WAIT_MS = 30_000;
-export const MAX_CONCURRENT_SCANS = 1;
+export const SCAN_SLOT_WAIT_MS = 70_000;
+export const MAX_CONCURRENT_SCANS = 2;
+export const SCAN_MIN_BUDGET_MS = 70_000;
 
 /** Future policy hook. The public scan currently always honors robots.txt. */
 export type RobotsPolicy = "honor";

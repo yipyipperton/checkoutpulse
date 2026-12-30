@@ -2,7 +2,7 @@ import { assertPublicScanUrl } from "../safety/ssrf.js";
 import { acquireScanSlot, releaseScanSlot } from "./launch.js";
 import { checkRateLimit, clientIp } from "./ratelimit.js";
 import { runQuickScan, shapeScanReport } from "./runner.js";
-import { SCAN_PLATFORM_LIMIT_MS, SCAN_TOTAL_BUDGET_MS } from "./ua.js";
+import { SCAN_MIN_BUDGET_MS, SCAN_PLATFORM_LIMIT_MS, SCAN_TOTAL_BUDGET_MS } from "./ua.js";
 
 export interface ScanHandlerOptions {
   allowLoopback?: boolean;
@@ -67,7 +67,7 @@ export async function handleScanRequest(request: Request, options: ScanHandlerOp
         url: target.toString(),
         allowLoopback,
         viewports: ["desktop", "mobile"],
-        totalBudgetMs: Math.min(SCAN_TOTAL_BUDGET_MS, Math.max(15_000, remaining)),
+        totalBudgetMs: Math.min(SCAN_TOTAL_BUDGET_MS, Math.max(SCAN_MIN_BUDGET_MS, remaining)),
       }),
     );
     const payload = JSON.stringify(report);
