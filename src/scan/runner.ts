@@ -7,6 +7,7 @@ import {
   cartDrawerVisible,
   clickAddToCart,
   checkoutLooksReached,
+  gotoWithAbortRetry,
   openCart,
   openCheckout,
   selectVariant,
@@ -15,10 +16,12 @@ import {
 } from "./actions.js";
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
 import { classifyStepError, inconclusiveMessage } from "./classify.js";
+import { dismissConsent } from "./consent.js";
 import { detectPlatform, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
 import {
   blockedIssue,
+  consentIssue,
   dedupeIssues,
   inconclusiveIssue,
   inspectVisitedPage,
@@ -74,7 +77,7 @@ function attachCapture(page: Page, abortLog: AbortLog): Capture {
     if (location && abortLog.has(location)) return;
     capture.consoleErrors.push(location ? `${text} (${location})` : text);
   });
-  page.on("pageerror", (err) => capture.consoleErrors.push(err.message));
+  page.on("pageerror", (err) => capture.consoleErrors.push(err.stack ? `${err.message}\n${err.stack}` : err.message));
   page.on("requestfailed", (req) => {
     if (abortLog.has(req.url())) return;
     const errorText = req.failure()?.errorText ?? "failed";
@@ -119,12 +122,44 @@ export async function pageLooksUsable(page: Page): Promise<boolean> {
 
 async function gotoUsable(page: Page, url: string, timeoutMs: number): Promise<boolean> {
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    await gotoWithAbortRetry(page, url, timeoutMs);
     return false;
   } catch (err) {
     if (await pageLooksUsable(page)) return true;
     throw err;
   }
+}
+
+function uniqueNotes(notes: string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const note of notes) {
+    if (seen.has(note)) continue;
+    seen.add(note);
+    unique.push(note);
+  }
+  return unique;
+}
+
+export function scanOutcomeNote(input: {
+  steps: ScanStep[];
+  checkoutReached: boolean;
+  stopped: boolean;
+}): string {
+  const earlier = input.steps.filter((step) =>
+    ["open_store", "find_product", "select_variant", "add_to_cart"].includes(step.id),
+  );
+  const earlierFailed = earlier.some((step) => step.status === "failed" || step.status === "inconclusive" || step.status === "blocked");
+  const add = input.steps.find((step) => step.id === "add_to_cart" && (step.status === "failed" || step.status === "inconclusive"));
+  if (add) return "Problem found at add-to-cart.";
+  if (input.stopped && earlierFailed) {
+    return "Stopped at the cart per robots.txt. An earlier step did not finish.";
+  }
+  if (input.stopped) return ROBOTS_CART_STOP_MESSAGE;
+  if (input.checkoutReached) return "Reached checkout page, stopped before submit.";
+  const failed = input.steps.find((step) => step.status === "failed");
+  if (failed) return `Problem found at ${failed.name.toLowerCase()}.`;
+  return "The scan did not reach checkout.";
 }
 
 type RobotsRules = ReturnType<typeof parseRobots> | null;
@@ -178,6 +213,7 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
 function stepTimeout(id: ScanStepId): number {
   if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
   if (id === "open_cart") return 10_000;
+  if (id === "add_to_cart") return 12_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
 
@@ -204,7 +240,7 @@ async function runViewport(
   });
   contexts.push(context);
   const abortLog = new AbortLog();
-  await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog, { blockImages: viewport === "mobile" });
+  await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog);
   const page = await context.newPage();
   const capture = attachCapture(page, abortLog);
   const steps: ScanStep[] = [];
@@ -260,6 +296,8 @@ async function runViewport(
     let error: string | undefined;
     const timeoutMs = stepTimeout(id);
     try {
+      const dismissed = await dismissConsent(page);
+      if (dismissed) issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
       const captcha = await detectCaptcha(page);
       if (captcha) {
         throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
@@ -306,6 +344,8 @@ async function runViewport(
         error = undefined;
       } else if (status === "blocked" || status === "stopped" || status === "failed") {
         halted = true;
+      } else if (id === "add_to_cart" || id === "select_variant") {
+        halted = true;
       } else if (!(await pageLooksUsable(page)) || id === "open_store") {
         halted = true;
       }
@@ -337,6 +377,7 @@ async function runViewport(
         SCAN_SLOW_PAGE_MS,
         target.hostname,
         abortLog,
+        status === "passed",
       ),
     );
     if (status === "passed" && !light) {
@@ -397,6 +438,15 @@ async function runViewport(
     const cartJsAllowed = await robotsAllows(cartJsUrl, allowLoopback, robotsCache, robotsPolicy);
 
     if (!cartPageAllowed) {
+      const earlierFailed = steps.some(
+        (step) =>
+          ["open_store", "find_product", "select_variant", "add_to_cart"].includes(step.id) &&
+          step.status !== "passed" &&
+          step.status !== "skipped",
+      );
+      const stopMessage = earlierFailed
+        ? "Stopped at the cart per robots.txt. An earlier step did not finish."
+        : ROBOTS_CART_STOP_MESSAGE;
       if (platformRef.value === "shopify" && cartJsAllowed) {
         const count = await shopifyCartItemCount(page, target.origin);
         notes.push(
@@ -412,7 +462,7 @@ async function runViewport(
             : "robots.txt disallows the cart page. The scan relied on the product-page cart count because the cart drawer was not visible.",
         );
       }
-      throw Object.assign(new Error(ROBOTS_CART_STOP_MESSAGE), { stopped: true });
+      throw Object.assign(new Error(stopMessage), { stopped: true });
     }
     if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
     await openCart(page, target.origin, platformRef.value, { cartJsAllowed, cartPageAllowed });
@@ -422,7 +472,13 @@ async function runViewport(
   await runStep("open_checkout", async () => {
     const checkoutUrl = new URL("/checkout", target.origin).toString();
     if (!(await robotsAllows(checkoutUrl, allowLoopback, robotsCache, robotsPolicy))) {
-      throw Object.assign(new Error(ROBOTS_CHECKOUT_STOP_MESSAGE), { stopped: true });
+      const earlierFailed = steps.some(
+        (step) => step.id !== "open_checkout" && step.status !== "passed" && step.status !== "skipped" && step.status !== "stopped",
+      );
+      const stopMessage = earlierFailed
+        ? "Stopped at checkout per robots.txt. An earlier step did not finish."
+        : ROBOTS_CHECKOUT_STOP_MESSAGE;
+      throw Object.assign(new Error(stopMessage), { stopped: true });
     }
     if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
     await openCheckout(page, target.origin, platformRef.value);
@@ -564,7 +620,17 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   const inconclusive = results.some((r) => r.status === "inconclusive" && !r.skipped);
   const timedOut = controller.signal.aborted || Date.now() > deadline;
   if (timedOut) notes.push("The scan returned a partial report because the time budget was reached.");
-  if (stopped) notes.push(ROBOTS_CART_STOP_MESSAGE);
+  const allSteps = results.flatMap((result) => result.steps);
+  notes.unshift(
+    scanOutcomeNote({
+      steps: allSteps,
+      checkoutReached,
+      stopped,
+    }),
+  );
+  const dedupedNotes = uniqueNotes(notes);
+  notes.length = 0;
+  notes.push(...dedupedNotes);
 
   let status: ScanStatus = "passed";
   if (blocked) status = "blocked";

@@ -136,6 +136,7 @@ export function networkIssues(
   slowMs: number,
   storeHost = "",
   abortLog?: AbortLog,
+  countSlow = true,
 ): ScanIssue[] {
   const issues: ScanIssue[] = [];
   const clean = (entries: string[]) => entries.filter((entry) => !abortLog?.matchesText(entry));
@@ -160,17 +161,33 @@ export function networkIssues(
       }),
     );
   }
-  if (consoleSplit.firstParty.length > 0) {
+  const firstPartyJs = consoleSplit.firstParty.filter((entry) => jsErrorHasFirstPartyStack(entry, storeHost));
+  const weakJs = consoleSplit.firstParty.filter((entry) => !jsErrorHasFirstPartyStack(entry, storeHost));
+  if (firstPartyJs.length > 0) {
     issues.push(
       issue({
         check: "js_error",
         severity: "error",
         stepId,
         viewport,
-        message: `${consoleSplit.firstParty.length} JavaScript error(s) appeared during this step.`,
+        message: `${firstPartyJs.length} JavaScript error(s) appeared during this step.`,
         probableCause: "A storefront or app script may have thrown. Checkout controls can fail after an uncaught error.",
         suggestedFix: ["Reproduce the same page with DevTools open.", "Check recent theme or app changes."],
-        evidence: consoleSplit.firstParty.slice(0, 6),
+        evidence: firstPartyJs.slice(0, 6),
+      }),
+    );
+  }
+  if (weakJs.length > 0) {
+    issues.push(
+      issue({
+        check: "js_error",
+        severity: "warning",
+        stepId,
+        viewport,
+        message: `${weakJs.length} JavaScript error(s) had no first-party stack or came from a third-party script.`,
+        probableCause: "The error may come from an embedded app. It is a warning unless the store's own script is in the stack.",
+        suggestedFix: ["Check whether the stack names a first-party script.", "Ignore third-party app errors unless checkout controls fail."],
+        evidence: weakJs.slice(0, 6),
       }),
     );
   }
@@ -217,7 +234,7 @@ export function networkIssues(
       }),
     );
   }
-  if (durationMs > slowMs) {
+  if (countSlow && durationMs > slowMs) {
     issues.push(
       issue({
         check: "slow_page",
@@ -319,6 +336,33 @@ export function blockedIssue(message: string, viewport: ScanViewport | "all"): S
     message,
     probableCause: "The store presented a CAPTCHA or bot challenge. CheckoutPulse does not bypass those checks.",
     suggestedFix: ["Open the store in a normal browser.", "If you own the store, use the authorized CLI audit on a staging environment."],
+    evidence: [message],
+  });
+}
+
+function jsErrorHasFirstPartyStack(entry: string, storeHost: string): boolean {
+  const urls = entry.match(/https?:\/\/[^\s)]+/gi) ?? [];
+  if (urls.length === 0) return false;
+  return urls.some((url) => {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      const store = storeHost.toLowerCase();
+      return Boolean(store) && (host === store || host.endsWith(`.${store}`) || store.endsWith(`.${host}`));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function consentIssue(message: string, viewport: ScanViewport): ScanIssue {
+  return issue({
+    check: "consent_dismissed",
+    severity: "info",
+    stepId: "scan",
+    viewport,
+    message,
+    probableCause: "A cookie or consent banner was covering the page. The scan dismissed it before interacting.",
+    suggestedFix: ["No store change is required for the scan itself."],
     evidence: [message],
   });
 }

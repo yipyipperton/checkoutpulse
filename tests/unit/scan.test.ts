@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AbortLog, isAccountOrAuthLink, isFailedToLoadResource } from "../../src/scan/abort-log.js";
+import { isAbortedNavigation } from "../../src/scan/actions.js";
 import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence } from "../../src/scan/classify.js";
 import { platformFromSignals } from "../../src/scan/detect.js";
 import { dedupeIssues, networkIssues } from "../../src/scan/inspect.js";
@@ -8,7 +9,7 @@ import { acquireScanSlot, createLaunchGate, releaseScanSlot, resetScanSlots, try
 import { collectMixedContent, mixedContentFromConsole } from "../../src/scan/mixed-content.js";
 import { pickShopifyProduct, pickWooProduct } from "../../src/scan/products.js";
 import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
-import { overallScanStatus, shapeScanReport } from "../../src/scan/runner.js";
+import { overallScanStatus, scanOutcomeNote, shapeScanReport } from "../../src/scan/runner.js";
 import type { QuickScanReport, ScanIssue } from "../../src/scan/types.js";
 import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
@@ -63,6 +64,9 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("Refused to frame https://shop.app because of CSP", "www.allbirds.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://bat.bing.net/action/0 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://www.google-analytics.com/g/collect 204", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 204", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("GET https://cdn.yofi.ai/pixel 403", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("GET https://api.segment.io/v1/t 200", "www.brooklinen.com")).toBe(true);
     const split = partitionNetworkEvidence(
       ["500 https://www.allbirds.com/cart.js", "403 https://shop.app/checkouts"],
       "www.allbirds.com",
@@ -102,7 +106,20 @@ describe("self-inflicted blocking and report cleanup", () => {
       "www.brooklinen.com",
       abortLog,
     );
-    expect(issues.some((issue) => issue.check === "js_error")).toBe(true);
+    expect(issues.some((issue) => issue.check === "js_error" && issue.severity === "warning")).toBe(true);
+    const firstParty = networkIssues(
+      "open_store",
+      "desktop",
+      ["Uncaught TypeError: boom (https://www.brooklinen.com/theme.js)"],
+      [],
+      [],
+      1200,
+      6000,
+      "www.brooklinen.com",
+    );
+    expect(firstParty.some((issue) => issue.check === "js_error" && issue.severity === "error")).toBe(true);
+    const timedOut = networkIssues("add_to_cart", "desktop", [], [], [], 9000, 6000, "www.brooklinen.com", undefined, false);
+    expect(timedOut.some((issue) => issue.check === "slow_page")).toBe(false);
     expect(issues.find((issue) => issue.check === "failed_request")?.evidence).toEqual([
       "GET https://www.brooklinen.com/cart.js net::ERR_FAILED",
     ]);
@@ -209,6 +226,39 @@ describe("mixed content classification", () => {
     expect(mixedContentFromConsole("Mixed Content: The page requested an insecure image http://cdn.example/pixel.gif")).toBe(
       "http://cdn.example/pixel.gif",
     );
+  });
+});
+
+describe("scan outcome notes and navigation retry", () => {
+  it("names the worst real outcome and retries an aborted navigation", () => {
+    expect(
+      scanOutcomeNote({
+        steps: [{ id: "add_to_cart", name: "Add to cart", status: "failed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] }],
+        checkoutReached: false,
+        stopped: false,
+      }),
+    ).toBe("Problem found at add-to-cart.");
+    expect(
+      scanOutcomeNote({
+        steps: [
+          { id: "add_to_cart", name: "Add to cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+        ],
+        checkoutReached: false,
+        stopped: true,
+      }),
+    ).toBe(ROBOTS_CART_STOP_MESSAGE);
+    expect(
+      scanOutcomeNote({
+        steps: [
+          { id: "add_to_cart", name: "Add to cart", status: "failed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+        ],
+        checkoutReached: false,
+        stopped: true,
+      }),
+    ).toBe("Problem found at add-to-cart.");
+    expect(isAbortedNavigation(new Error("page.goto: net::ERR_ABORTED"))).toBe(true);
   });
 });
 

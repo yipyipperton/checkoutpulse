@@ -18,7 +18,13 @@ const BENIGN_THIRD_PARTY = [
   /cookielaw\.org/i,
   /onetrust\.com/i,
   /segment\.com/i,
+  /segment\.io/i,
   /klaviyo\.com/i,
+  /yofi/i,
+  /\/g\/collect/i,
+  /google-analytics\.com\/g\/collect/i,
+  /hotjar\.io/i,
+  /hotjar\.com/i,
 ];
 
 export function hostnameOf(value: string): string | undefined {
@@ -67,7 +73,7 @@ export function classifyStepError(message: string): OutcomeKind {
   ) {
     return "inconclusive";
   }
-  if (/dead button|4\d\d|5\d\d|could not add|unavailable|error message|not reachable/i.test(message)) {
+  if (/dead button|4\d\d|5\d\d|could not add|unavailable|error message|not reachable|cart stayed empty|loading state|add to cart failed/i.test(message)) {
     return "failed";
   }
   return "inconclusive";

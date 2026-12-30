@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { inconclusiveMessage } from "./classify.js";
+import { dismissConsent } from "./consent.js";
 import type { ScanPlatform } from "./types.js";
 
 async function firstVisible(page: Page, selectors: string[], timeoutMs = 1800) {
@@ -57,42 +58,69 @@ async function pickSizeOption(page: Page): Promise<boolean> {
   return picked;
 }
 
+export async function variantLooksSelected(page: Page): Promise<boolean> {
+  return page
+    .evaluate(() => {
+      const add = document.querySelector("button[name='add'], [data-testid='add-to-cart'], form[data-testid='product-form'] button[type='submit']");
+      const addText = add?.textContent ?? "";
+      if (/select a size/i.test(addText)) return false;
+      const select = document.querySelector("select[name='id'], select[name='variant'], [data-testid='variant-select']") as HTMLSelectElement | null;
+      if (select) return Boolean(select.value);
+      const hidden = document.querySelector("input[name='id'], input[name='variant'], form[data-testid='product-form'] input[type='hidden']") as HTMLInputElement | null;
+      if (hidden) {
+        if (hidden.value) return true;
+        if (document.querySelector("[data-size], fieldset.size-options, [aria-label*='size' i]")) return false;
+      }
+      if (document.querySelector("[aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked")) return true;
+      if (/[?&]variant=\d+/.test(location.search)) return true;
+      const needsSize = /select a size/i.test(document.body?.innerText ?? "");
+      return !needsSize;
+    })
+    .catch(() => false);
+}
+
 export async function selectVariant(page: Page, platform: ScanPlatform): Promise<void> {
+  await dismissConsent(page);
   if (platform === "fixture") {
     const select = page.getByTestId("variant-select");
     if (await select.isVisible().catch(() => false)) {
       await select.selectOption("sand");
-      return;
-    }
-    await pickSizeOption(page);
-    return;
-  }
-  const current = new URL(page.url());
-  if (platform === "shopify" && current.searchParams.get("variant") && (await addToCartEnabled(page))) return;
-  const select = await firstVisible(page, [
-    "select[name='id']",
-    "variant-selects select",
-    "table.variations select",
-    "select[name^='attribute_']",
-    "form select",
-    "select[name*='variant' i]",
-    "select[name*='size' i]",
-  ]);
-  if (select) {
-    const tag = await select.evaluate((el) => el.tagName.toLowerCase());
-    if (tag === "select") {
-      const values = await select.locator("option").evaluateAll((opts) =>
-        opts
-          .filter((o) => !(o as HTMLOptionElement).disabled)
-          .map((o) => (o as HTMLOptionElement).value)
-          .filter((v) => v && v !== ""),
-      );
-      if (values[0]) await select.selectOption(values[0]);
     } else {
-      await select.check().catch(() => undefined);
+      await pickSizeOption(page);
+    }
+  } else {
+    const current = new URL(page.url());
+    if (!(platform === "shopify" && current.searchParams.get("variant") && (await addToCartEnabled(page)))) {
+      const select = await firstVisible(page, [
+        "form[data-testid='product-form'] select",
+        "select[name='id']",
+        "variant-selects select",
+        "table.variations select",
+        "select[name^='attribute_']",
+        "form select",
+        "select[name*='variant' i]",
+        "select[name*='size' i]",
+      ]);
+      if (select) {
+        const tag = await select.evaluate((el) => el.tagName.toLowerCase());
+        if (tag === "select") {
+          const values = await select.locator("option").evaluateAll((opts) =>
+            opts
+              .filter((o) => !(o as HTMLOptionElement).disabled)
+              .map((o) => (o as HTMLOptionElement).value)
+              .filter((v) => v && v !== ""),
+          );
+          if (values[0]) await select.selectOption(values[0]);
+        } else {
+          await select.check().catch(() => undefined);
+        }
+      }
+      if (!(await variantLooksSelected(page))) await pickSizeOption(page);
     }
   }
-  if (!(await addToCartEnabled(page))) await pickSizeOption(page);
+  if (!(await variantLooksSelected(page))) {
+    throw new Error(inconclusiveMessage("A size or variant is still unselected."));
+  }
 }
 
 const ADD_TO_CART_SELECTORS = [
@@ -160,12 +188,18 @@ async function collectAddToCartCandidates(page: Page, platform: ScanPlatform) {
   for (const candidate of found) {
     if (!(await isActionableAddToCart(candidate))) continue;
     const inProductForm = await candidate
-      .evaluate((el) => Boolean((el as HTMLElement).closest("form[action*='/cart/add'], form[action*='/cart']")))
+      .evaluate((el) =>
+        Boolean(
+          (el as HTMLElement).closest(
+            "form[action*='/cart/add'], form[action*='/cart'], form[data-testid='product-form'], form#product-form",
+          ),
+        ),
+      )
       .catch(() => false);
     if (inProductForm) inForm.push(candidate);
     else rest.push(candidate);
   }
-  const ranked = [...inForm, ...rest];
+  const ranked = inForm.length > 0 ? inForm : rest;
   if (ranked.length > 0) return ranked;
   const buyNow = page.getByRole("button", { name: /buy now|buy it now/i });
   const buyCount = await buyNow.count().catch(() => 0);
@@ -186,10 +220,107 @@ async function findAddToCartControl(page: Page, platform: ScanPlatform, timeoutM
   return undefined;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isAbortedNavigation(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /ERR_ABORTED/i.test(message);
+}
+
+export async function gotoWithAbortRetry(page: Page, url: string, timeoutMs: number): Promise<void> {
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  } catch (err) {
+    if (!isAbortedNavigation(err)) throw err;
+    await sleep(450);
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+  }
+}
+
+async function clickControl(page: Page, button: ReturnType<Page["locator"]>): Promise<void> {
+  await dismissConsent(page);
+  await button.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
+  try {
+    await button.click({ timeout: 1500 });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/intercepts pointer events/i.test(message)) throw err;
+    await dismissConsent(page);
+    await button.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
+    await button.click({ timeout: 1500 });
+  }
+}
+
+async function fixtureCartCount(page: Page): Promise<number | undefined> {
+  try {
+    const res = await page.request.get(new URL("/api/cart", page.url()).toString(), { timeout: 3000 });
+    if (!res.ok()) return undefined;
+    const data = (await res.json()) as { items?: unknown[] };
+    return Array.isArray(data.items) ? data.items.length : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function drawerHasLineItem(page: Page): Promise<boolean> {
+  const drawer = page.locator(
+    "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i], [data-testid='cart-notification']",
+  );
+  if (!(await drawer.first().isVisible().catch(() => false))) return false;
+  const text = await drawer.first().innerText().catch(() => "");
+  return Boolean(text) && !/your cart is empty|cart is empty/i.test(text) && /qty|quantity|remove|item|mug|×|x\s*\d/i.test(text);
+}
+
+async function addLooksLoading(page: Page): Promise<boolean> {
+  const buttonText = await page
+    .locator("form[data-testid='product-form'] button[type='submit'], form#product-form button[type='submit'], button[name='add'], [data-testid='add-to-cart']")
+    .first()
+    .innerText({ timeout: 300 })
+    .catch(() => "");
+  const status = await page.locator("#product-status, [role='status']").first().innerText({ timeout: 200 }).catch(() => "");
+  return /adding/i.test(buttonText) || /adding/i.test(status);
+}
+
+async function cartHasItems(page: Page, platform: ScanPlatform, beforeCount: number | undefined): Promise<boolean> {
+  const afterCount = await cartCount(page);
+  if (beforeCount !== undefined && afterCount !== undefined && afterCount > beforeCount) return true;
+  if (afterCount !== undefined && afterCount > 0 && (beforeCount === undefined || beforeCount === 0)) return true;
+  if (platform === "fixture") {
+    const fixtureCount = await fixtureCartCount(page);
+    if (fixtureCount !== undefined && fixtureCount > 0) return true;
+  }
+  const apiCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
+  if (apiCount !== undefined && apiCount > 0) return true;
+  if (await drawerHasLineItem(page)) return true;
+  if (/\/cart|\/bag|\/basket/i.test(page.url())) {
+    const lines = await page.locator("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item").count().catch(() => 0);
+    if (lines > 0) return true;
+  }
+  return false;
+}
+
+async function waitForAddEvidence(page: Page, platform: ScanPlatform, beforeCount: number | undefined): Promise<"added" | "failed" | "loading"> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (platform === "fixture") {
+      const status = await page.locator("#product-status").innerText({ timeout: 200 }).catch(() => "");
+      if (/could not|unavailable/i.test(status)) return "failed";
+    }
+    if (await cartHasItems(page, platform, beforeCount)) return "added";
+    await sleep(200);
+  }
+  if (await cartHasItems(page, platform, beforeCount) && !(await addLooksLoading(page))) return "added";
+  if (await addLooksLoading(page)) return "loading";
+  return "failed";
+}
+
 export async function clickAddToCart(page: Page, platform: ScanPlatform): Promise<void> {
+  await dismissConsent(page);
   let candidates = await collectAddToCartCandidates(page, platform);
   if (candidates.length === 0) {
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await sleep(400);
     candidates = await collectAddToCartCandidates(page, platform);
   }
   if (candidates.length === 0) {
@@ -197,14 +328,12 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
     candidates = await collectAddToCartCandidates(page, platform);
   }
   if (candidates.length === 0) throw new Error(inconclusiveMessage("Could not find an add-to-cart control."));
-  const before = await page.evaluate(() => document.body?.innerHTML ?? "");
-  const beforeUrl = page.url();
   const beforeCount = await cartCount(page);
   let clicked = false;
   let lastError: unknown;
   for (const button of candidates) {
     try {
-      await button.click({ timeout: 1200 });
+      await clickControl(page, button);
       clicked = true;
       break;
     } catch (err) {
@@ -215,23 +344,13 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
     const detail = lastError instanceof Error ? lastError.message : "No add-to-cart candidate was clickable.";
     throw new Error(inconclusiveMessage(detail));
   }
-  const changed = await Promise.race([
-    page.waitForURL((url) => url.toString() !== beforeUrl, { timeout: 3500 }).then(() => true).catch(() => false),
-    page
-      .waitForFunction((prev) => (document.body?.innerHTML ?? "") !== prev, before, { timeout: 3500 })
-      .then(() => true)
-      .catch(() => false),
-  ]);
-  const afterCount = await cartCount(page);
-  const countUpdated = beforeCount !== undefined && afterCount !== undefined && afterCount > beforeCount;
-  if (!changed && !countUpdated) {
-    throw new Error("Add to cart looked like a dead button: no navigation, cart count, or DOM change.");
+  const evidence = await waitForAddEvidence(page, platform, beforeCount);
+  if (evidence === "loading") {
+    throw new Error("Add to cart stayed in a loading state and the cart stayed empty.");
   }
-  if (platform === "fixture") {
-    const status = await page.locator("#product-status").innerText({ timeout: 800 }).catch(() => "");
-    if (/could not|unavailable/i.test(status)) {
-      throw new Error(`Add to cart failed: ${status}`);
-    }
+  if (evidence !== "added") {
+    const status = platform === "fixture" ? await page.locator("#product-status").innerText({ timeout: 400 }).catch(() => "") : "";
+    throw new Error(status ? `Add to cart failed: ${status}` : "Add to cart failed: the cart stayed empty.");
   }
   const pageError = await page.locator("[role='alert'], .errors, .product-form__error-message, .woocommerce-error").first().innerText({ timeout: 300 }).catch(() => "");
   if (pageError && /error|unavailable|sold out|could not/i.test(pageError)) {
@@ -283,9 +402,11 @@ export async function openCart(
 ): Promise<void> {
   if (platform === "fixture") {
     if (!/\/cart/.test(page.url())) {
-      await page.goto(withSearch("/cart", page), { waitUntil: "domcontentloaded" });
+      await gotoWithAbortRetry(page, withSearch("/cart", page), 8000);
     }
     await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
+    const fixtureCount = await fixtureCartCount(page);
+    if (!fixtureCount) throw new Error("Add to cart failed: the cart stayed empty.");
     return;
   }
 
@@ -307,7 +428,7 @@ export async function openCart(
     if (link) await link.click({ timeout: 2500 }).catch(() => undefined);
     if (await cartDrawerVisible(page)) return;
     if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
-      await page.goto(new URL("/cart", origin).toString(), { waitUntil: "domcontentloaded", timeout: 8000 });
+      await gotoWithAbortRetry(page, new URL("/cart", origin).toString(), 8000);
     }
   }
   await page.waitForLoadState("domcontentloaded");
@@ -317,7 +438,7 @@ export async function openCheckout(page: Page, origin: string, platform: ScanPla
   if (platform === "fixture") {
     const button = page.getByTestId("checkout-button");
     if (await button.isVisible().catch(() => false)) await button.click();
-    else await page.goto(withSearch("/checkout", page), { waitUntil: "domcontentloaded" });
+    else await gotoWithAbortRetry(page, withSearch("/checkout", page), 8000);
     await page.waitForURL(/\/checkout/, { timeout: 5000 });
     await page.getByTestId("checkout-form").waitFor({ state: "visible", timeout: 4000 });
     return;
@@ -334,7 +455,7 @@ export async function openCheckout(page: Page, origin: string, platform: ScanPla
     "a[href*='/checkout']",
   ]);
   if (button) await button.click();
-  else await page.goto(new URL("/checkout", origin).toString(), { waitUntil: "domcontentloaded" });
+  else await gotoWithAbortRetry(page, new URL("/checkout", origin).toString(), 8000);
   await page.waitForLoadState("domcontentloaded");
   const reached =
     /checkout/i.test(page.url()) ||

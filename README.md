@@ -83,7 +83,7 @@ A full checkout audit with contact, shipping, coupon, and test payment requires 
 - Ignore robots.txt disallows for the paths it visits. If `/cart` or `/checkout` is disallowed, the scan still checks the homepage, product, variant, and add-to-cart steps, then stops with an informational robots outcome.
 - Bypass a CAPTCHA or bot challenge. Those scans stop with “blocked by bot protection.”
 - Keep scanning forever. It caps pages visited and total time, and returns a partial report if the budget runs out.
-- Run two scans at once on the same warm instance. One scan runs at a time; another request waits up to 30 seconds for a slot, then gets HTTP 429 and a short “busy, retry” message.
+- Run two scans at once. Fluid compute is off, so Vercel can give each request its own instance. If two requests still share one instance, the second waits up to 80 seconds for the first scan to finish. The page shows a queued state and keeps retrying for up to 90 seconds.
 
 Rate limits are best-effort and in-memory: 6 scans per IP per 10 minutes, and a 45 second cooldown per store hostname. A recycled function instance forgets those counters.
 
@@ -156,7 +156,7 @@ Then open `http://127.0.0.1:4175`. Loopback scanning is allowed only on this loc
 
 ### Vercel deployment notes
 
-- `vercel.json` and `api/scan.ts` set `maxDuration` to 150 seconds. Hobby Fluid compute currently allows up to 300 seconds. The scanner runs desktop first, then mobile with the remaining time, stops itself at 90 seconds, and returns a partial report before the platform limit.
+- `vercel.json` and `api/scan.ts` set `maxDuration` to 150 seconds. Hobby Fluid compute currently allows up to 300 seconds. The scanner runs desktop first, then mobile with the remaining time, stops itself at 50 seconds, and returns a partial report before the platform limit. Mobile screenshots load first-party images. Fonts, media, and third-party tracking images stay blocked.
 - The function uses `playwright-core` and `@sparticuz/chromium`. The compressed Chromium binary is about 70 MB unpacked and is meant to fit the standard 250 MB uncompressed function limit. `@sparticuz/chromium-min` is the fallback if a deploy exceeds that limit; it needs a hosted Chromium pack.
 - `includeFiles` keeps `node_modules/@sparticuz/chromium/**` in the function bundle.
 - Chromium needs more memory than a typical function. Set function memory to 1600 MB or more in the Vercel dashboard. Fluid compute does not take memory from `vercel.json`.

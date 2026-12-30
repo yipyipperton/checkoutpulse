@@ -37,6 +37,56 @@ test("detects a broken add to cart on the fixture store", async () => {
   const add = report.viewports[0]?.steps.find((step) => step.id === "add_to_cart");
   expect(add?.status).toBe("failed");
   expect(add?.error ?? "").toMatch(/cart|dead button|failed/i);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).toBe("skipped");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_checkout")?.status).toBe("skipped");
+  expect(report.notes[0]).toMatch(/Problem found at add-to-cart/);
+});
+
+test("does not treat a stuck Adding button as a successful add", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=add_stuck`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.checkoutReached).toBe(false);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("failed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_checkout")?.status).toBe("skipped");
+});
+
+test("dismisses a consent overlay before adding to cart", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_overlay`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && issue.severity === "info")).toBe(true);
+});
+
+test("does not mark a variant selected while the button still says Select a size", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=broken_size`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).not.toBe("passed");
+  expect(report.checkoutReached).toBe(false);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("skipped");
+});
+
+test("adds from the product form on mobile when a carousel button is also present", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=carousel_add`,
+    allowLoopback: true,
+    viewports: ["mobile"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
 });
 
 test("records a checkout JavaScript error without submitting the form", async () => {

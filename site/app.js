@@ -149,13 +149,15 @@ if (form && urlInput && button) {
     }
 
     button.disabled = true;
-    if (statusEl) statusEl.textContent = "Scanning. This can take up to about 90 seconds.";
+    if (statusEl) statusEl.textContent = "Scanning. This can take up to about 50 seconds.";
     startProgress();
 
     try {
       let response;
       let data = {};
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      const queuedUntil = Date.now() + 90_000;
+      let delay = 2000;
+      while (true) {
         response = await fetch("/api/scan", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -163,9 +165,10 @@ if (form && urlInput && button) {
         });
         data = await response.json().catch(() => ({}));
         const busy = response.status === 429 && /busy/i.test(data.error || "");
-        if (!busy || attempt === 2) break;
-        if (statusEl) statusEl.textContent = "Busy, retrying…";
-        await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
+        if (!busy || Date.now() + delay > queuedUntil) break;
+        if (statusEl) statusEl.textContent = "Queued. Waiting for the scanner…";
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(Math.round(delay * 1.5), 12_000);
       }
       if (!response.ok) {
         throw new Error(data.error || "The scan could not finish.");
@@ -173,13 +176,14 @@ if (form && urlInput && button) {
       stopProgress(true);
       if (statusEl) {
         statusEl.textContent =
-          data.status === "stopped"
-            ? data.issues?.find((issue) => issue.check === "robots_disallow")?.message || data.notes?.[data.notes.length - 1] || "The scan stopped because robots.txt disallows the cart or checkout."
+          data.notes?.[0] ||
+          (data.status === "stopped"
+            ? data.issues?.find((issue) => issue.check === "robots_disallow")?.message || "The scan stopped because robots.txt disallows the cart or checkout."
             : data.status === "blocked"
               ? data.issues?.[0]?.message || "The scan stopped before checkout."
               : data.status === "inconclusive"
                 ? "CheckoutPulse couldn't complete every step. The report marks those steps as inconclusive."
-                : "Scan finished. The public scan stopped on the checkout page.";
+                : "Scan finished. The public scan stopped on the checkout page.");
       }
       renderReport(data);
     } catch (err) {

@@ -42,8 +42,11 @@ export function homePage(): string {
 
 export function productPage(failQuery: string): string {
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
-  const sizeRequired = /\bsize_required\b/.test(failQuery);
+  const sizeRequired = /\bsize_required\b/.test(failQuery) || /\bbroken_size\b/.test(failQuery);
   const hiddenDuplicate = /\bhidden_add_duplicate\b/.test(failQuery);
+  const consentOverlay = /\bconsent_overlay\b/.test(failQuery);
+  const carouselAdd = /\bcarousel_add\b/.test(failQuery);
+  const addStuck = /\badd_stuck\b/.test(failQuery);
   const variantFields = sizeRequired
     ? `<fieldset class="size-options" aria-label="Size">
             <legend>Size</legend>
@@ -76,21 +79,30 @@ export function productPage(failQuery: string): string {
             <input id="qty" name="qty" type="number" min="1" value="1" />
           </div>
           ${hiddenDuplicate ? `<button type="submit" data-testid="add-to-cart" hidden style="display:none">Add to cart</button>` : ""}
-          <button type="submit" data-testid="add-to-cart" id="add-to-cart"${sizeRequired ? " disabled" : ""}>Add to bag</button>
+          <button type="submit" data-testid="add-to-cart" id="add-to-cart"${sizeRequired ? " disabled" : ""}>${/\bbroken_size\b/.test(failQuery) ? "Select a size" : "Add to bag"}</button>
           <p id="product-status" class="muted" role="status"></p>
         </form>
+        ${carouselAdd ? `<aside class="recommendations"><p>You may also like</p><button type="button" data-testid="add-to-cart">Add to bag</button></aside>` : ""}
       </div>
     </section>
+    ${consentOverlay ? `<div data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:24px"><div style="background:#fff;padding:16px;max-width:420px"><p>We use cookies.</p><button type="button" id="consent-reject">Reject all</button> <button type="button" id="consent-accept">Accept all</button></div></div>` : ""}
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
       document.querySelectorAll('[data-size]').forEach((button) => {
         button.addEventListener('click', () => {
-          if (button.disabled) return;
+          if (button.disabled || /\\bbroken_size\\b/.test(fail)) return;
           document.getElementById('variant').value = button.getAttribute('data-size') || 's';
           document.getElementById('add-to-cart').disabled = false;
+          document.getElementById('add-to-cart').textContent = 'Add to bag';
         });
       });
+      const reject = document.getElementById('consent-reject');
+      const accept = document.getElementById('consent-accept');
+      const banner = document.querySelector('[data-testid="consent-banner"]');
+      const dismissBanner = () => banner && banner.remove();
+      if (reject) reject.addEventListener('click', dismissBanner);
+      if (accept) accept.addEventListener('click', dismissBanner);
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const status = document.getElementById('product-status');
@@ -98,6 +110,8 @@ export function productPage(failQuery: string): string {
         const qty = Number(document.getElementById('qty').value || '1');
         if (!variant) { status.textContent = 'Choose a finish first.'; return; }
         status.textContent = 'Adding…';
+        document.getElementById('add-to-cart').textContent = 'Adding…';
+        if (/\\badd_stuck\\b/.test(fail)) return;
         const res = await fetch('/api/cart' + (fail ? '?fail=' + encodeURIComponent(fail) : ''), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
