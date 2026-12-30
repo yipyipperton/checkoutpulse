@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
 import { inconclusiveMessage } from "./classify.js";
-import { dismissConsent } from "./consent.js";
+import { consentBannerVisible, dismissConsent } from "./consent.js";
 import type { ScanPlatform } from "./types.js";
 
 async function firstVisible(page: Page, selectors: string[], timeoutMs = 1800) {
@@ -258,6 +258,9 @@ async function clickControl(page: Page, button: ReturnType<Page["locator"]>): Pr
     await button.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
     await button.click({ timeout: 1500 });
   }
+  if (await consentBannerVisible(page)) {
+    await dismissConsent(page);
+  }
 }
 
 async function fixtureCartCount(page: Page): Promise<number | undefined> {
@@ -350,6 +353,21 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
   if (!clicked) {
     const detail = lastError instanceof Error ? lastError.message : "No add-to-cart candidate was clickable.";
     throw new Error(inconclusiveMessage(detail));
+  }
+  const bannerAfterClick = await consentBannerVisible(page);
+  if (bannerAfterClick) await dismissConsent(page);
+  if (bannerAfterClick || !(await cartHasItems(page, platform, beforeCount))) {
+    await dismissConsent(page);
+    const evidenceDeadline = Date.now() + 800;
+    while (Date.now() < evidenceDeadline && !(await cartHasItems(page, platform, beforeCount))) {
+      if (await consentBannerVisible(page)) await dismissConsent(page);
+      await sleep(100);
+    }
+    if (!(await cartHasItems(page, platform, beforeCount))) {
+      await dismissConsent(page);
+      const retry = candidates[0];
+      if (retry) await clickControl(page, retry);
+    }
   }
   const evidence = await waitForAddEvidence(page, platform, beforeCount);
   if (evidence === "loading") {

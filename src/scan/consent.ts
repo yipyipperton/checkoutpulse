@@ -107,8 +107,12 @@ const CONSENT_DISMISS = `(() => {
     }
     return "";
   };
-  if (state.__cpConsentDone) return "";
   if (state.__cpConsentAttempts >= 3) return "";
+  if (state.__cpConsentDone) {
+    const stillVisible = containersIn(document).some((container) => containerVisible(container) && container.getAttribute("data-cp-consent-dismissed") !== "1");
+    if (!stillVisible) return "";
+    state.__cpConsentDone = false;
+  }
   const main = dismissDoc(document, false);
   if (main) return main;
   for (const iframe of Array.from(document.querySelectorAll("iframe"))) {
@@ -135,24 +139,20 @@ const CONSENT_OBSERVER = `(() => {
     if (state.__cpConsentObserver) state.__cpConsentObserver.disconnect();
   };
   const tick = () => {
-    if (state.__cpConsentDone || Date.now() - started > 10000 || state.__cpConsentAttempts >= 3) {
+    if (Date.now() - started > 10000 || state.__cpConsentAttempts >= 3) {
       stop();
       return;
     }
     ${CONSENT_DISMISS};
-    if (state.__cpConsentDone) stop();
   };
-  let debounce = 0;
   const observer = new MutationObserver(() => {
-    if (debounce) return;
-    debounce = setTimeout(() => {
-      debounce = 0;
-      tick();
-    }, 200);
+    tick();
   });
   state.__cpConsentObserver = observer;
   const start = () => {
-    observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    try {
+      observer.observe(document.documentElement || document, { childList: true, subtree: true });
+    } catch (err) {}
     tick();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
@@ -251,6 +251,28 @@ export async function startConsentWatcher(page: Page): Promise<() => void> {
   return () => {
     page.off("framenavigated", install);
   };
+}
+
+export async function consentBannerVisible(page: Page): Promise<boolean> {
+  if (page.isClosed()) return false;
+  return page
+    .evaluate(() => {
+      const hint = /cookie|consent|privacy|onetrust|cookiebot|didomi|truste|shopify-pc/i;
+      const nodes = Array.from(
+        document.querySelectorAll(
+          "[data-testid='consent-banner'], [id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='onetrust' i], [class*='onetrust' i], #shopify-pc__banner, [role='dialog'], [aria-modal='true']",
+        ),
+      );
+      return nodes.some((node) => {
+        const el = node as HTMLElement;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return false;
+        const marker = `${el.id} ${el.className} ${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`;
+        if (el.matches("[role='dialog'], [aria-modal='true']") && !hint.test(marker) && !el.matches("[data-testid='consent-banner']")) return false;
+        return true;
+      });
+    })
+    .catch(() => false);
 }
 
 export function isScannerInjectedError(text: string): boolean {
