@@ -382,10 +382,7 @@ function stepTimeout(id: ScanStepId, viewport: ScanViewport, remainingMs = SCAN_
   else if (id === "add_to_cart") base = 16_000;
   else if (id === "select_variant") base = viewport === "mobile" ? 12_000 : 10_000;
   const remaining = Math.max(0, remainingMs);
-  if (remaining > base + 12_000) {
-    const extra = id === "select_variant" ? 6_000 : 2_000;
-    return Math.min(base + extra, remaining - 4_000);
-  }
+  if (id === "select_variant" && remaining > base + 16_000) return Math.min(base + 4_000, remaining - 6_000);
   return Math.max(500, Math.min(base, remaining));
 }
 
@@ -570,24 +567,25 @@ async function runViewport(
     await recordConsent();
     if (id === "open_store" || id === "find_product") {
       await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
-      await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
+      const loaded = await page.evaluate(() => document.readyState === "complete").catch(() => false);
+      if (!loaded) await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
       await page
         .evaluate(
           () =>
             Promise.race([
               Promise.all(
                 Array.from(document.images)
-                  .slice(0, 8)
-                  .map((img) =>
-                    img.complete
-                      ? Promise.resolve()
-                      : new Promise<void>((resolve) => {
-                          img.addEventListener("load", () => resolve(), { once: true });
-                          img.addEventListener("error", () => resolve(), { once: true });
-                        }),
+                  .slice(0, 6)
+                  .filter((img) => !img.complete)
+                  .map(
+                    (img) =>
+                      new Promise<void>((resolve) => {
+                        img.addEventListener("load", () => resolve(), { once: true });
+                        img.addEventListener("error", () => resolve(), { once: true });
+                      }),
                   ),
               ),
-              new Promise<void>((resolve) => setTimeout(resolve, 800)),
+              new Promise<void>((resolve) => setTimeout(resolve, 400)),
             ]),
         )
         .catch(() => undefined);
