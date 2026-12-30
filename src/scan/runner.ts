@@ -326,7 +326,7 @@ async function runViewport(
     await dismissConsent(page);
     await flushConsent();
   };
-  const stopConsentWatcher = startConsentWatcher(page);
+  const stopConsentWatcher = await startConsentWatcher(page);
 
   const runStep = async (id: ScanStepId, action: () => Promise<void>) => {
     if (stepLimit && !stepLimit.includes(id)) {

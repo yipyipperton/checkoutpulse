@@ -80,7 +80,9 @@ const CONSENT_OBSERVER = `(() => {
         const text = labelOf(node);
         if (!pattern.test(text) || !visible(node) || !inConsentUi(node)) continue;
         node.click();
-        state.__cpConsentDismissals.push(text || pattern.source);
+        const label = text || pattern.source;
+        state.__cpConsentDismissals.push(label);
+        if (typeof state.__cpRecordConsent === "function") state.__cpRecordConsent(label);
         return true;
       }
     }
@@ -117,6 +119,9 @@ const observerInstalled = new WeakSet<Page>();
 export async function installConsentObserver(page: Page): Promise<void> {
   if (!observerInstalled.has(page)) {
     observerInstalled.add(page);
+    await page.exposeFunction("__cpRecordConsent", (label: string) => {
+      rememberDismissal(page, String(label || "consent"));
+    });
     await page.addInitScript(CONSENT_OBSERVER);
   }
   if (!page.isClosed()) {
@@ -228,11 +233,11 @@ export async function dismissConsent(page: Page): Promise<string | undefined> {
   });
 }
 
-export function startConsentWatcher(page: Page): () => void {
+export async function startConsentWatcher(page: Page): Promise<() => void> {
   const install = () => {
     void installConsentObserver(page).catch(() => undefined);
   };
-  install();
+  await installConsentObserver(page);
   page.on("framenavigated", install);
   return () => {
     page.off("framenavigated", install);
