@@ -119,7 +119,7 @@ test("stops on a fixture CAPTCHA page", async () => {
 
   expect(report.status).toBe("blocked");
   expect(report.checkoutReached).toBe(false);
-  expect(report.issues.some((issue) => /bot protection/i.test(issue.message))).toBe(true);
+  expect(report.issues.some((issue) => /blocks automated visitors|bot protection/i.test(issue.message))).toBe(true);
 });
 
 test("runs desktop first, then mobile with the remaining time", async () => {
@@ -401,12 +401,101 @@ test("marks a bot-verification cart page as blocked by store protection", async 
   });
 
   const blocked = report.viewports[0]?.steps.find((step) => step.status === "blocked");
-  expect(blocked?.error).toMatch(/Blocked by store protection/);
+  expect(blocked?.error).toMatch(/This store blocks automated visitors/);
   expect(blocked?.id === "add_to_cart" || blocked?.id === "open_cart").toBe(true);
   expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).not.toBe("failed");
   expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).not.toBe("inconclusive");
-  expect(report.notes[0]).toBe("Blocked by store protection.");
+  expect(report.notes[0]).toBe("This store blocks automated visitors.");
   expect(report.status).toBe("blocked");
+});
+
+test("blocks a Bombas-style homepage security checkpoint before judging later steps", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/?fail=checkpoint_home",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const open = report.viewports[0]?.steps.find((step) => step.id === "open_store");
+  expect(open?.status).toBe("blocked");
+  expect(open?.error).toMatch(/This store blocks automated visitors/);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).not.toBe("passed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "find_product")?.status).toBe("skipped");
+  expect(report.notes[0]).toBe("This store blocks automated visitors.");
+  expect(report.status).toBe("blocked");
+});
+
+test("passes add-to-cart when a Ruggable-style drawer shows the line item", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=ruggable_drawer`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const add = report.viewports[0]?.steps.find((step) => step.id === "add_to_cart");
+  expect(add?.status).toBe("passed");
+  expect(add?.error ?? "").not.toMatch(/covered the control|cart stayed empty/i);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("does not treat an unrelated cart-looking element as cart evidence", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`${BASE}?fail=fake_cart_match`);
+    expect(await cartDomHasItems(page)).toBe(false);
+  } finally {
+    await browser.close();
+  }
+
+  const report = await runQuickScan({
+    url: `${BASE}?fail=fake_cart_match`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const cart = report.viewports[0]?.steps.find((step) => step.id === "open_cart");
+  expect(cart?.status).toBe("passed");
+  expect(cart?.url ?? "").toMatch(/\/cart/);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("clicks the main product add button on mobile instead of a recommendation quick view", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=quick_view_add,explore_popup`,
+    allowLoopback: true,
+    viewports: ["mobile"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("prefers a checkout-priced product over a cheap accessory", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/?fail=prefer_price",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).toBe("passed");
+  expect(product?.url ?? "").toMatch(/aurora-mug/);
+  expect(product?.url ?? "").not.toMatch(/care-sample/);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_store")?.screenshotJpeg).toMatch(/^data:image\/jpeg/);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("does not log a missing /cart.js as a store error", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=fake_shopify,no_cart_js`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const cartJsErrors = report.viewports[0]?.steps.flatMap((step) => step.httpErrors).filter((entry) => /\/cart\.js/.test(entry) && /404/.test(entry)) ?? [];
+  expect(report.issues.some((issue) => issue.check === "http_error" && issue.evidence.some((entry) => /\/cart\.js/.test(entry)))).toBe(false);
+  expect(cartJsErrors.length === 0 || report.issues.some((issue) => issue.check === "third_party_noise")).toBe(true);
+  expect(report.checkoutReached).toBe(true);
 });
 
 test("passes add-to-cart when a bag drawer opens and /cart.js is missing", async () => {

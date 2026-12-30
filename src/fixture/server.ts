@@ -7,6 +7,7 @@ import { isKnownTestPan } from "../safety/payment.js";
 import {
   botVerificationPage,
   captchaPage,
+  securityCheckpointPage,
   cartPage,
   checkoutPage,
   confirmationPage,
@@ -189,6 +190,10 @@ export async function handleFixture(
 
   if (url.pathname === "/" && method === "GET") {
     const fail = failQuery(url);
+    if (/\bcheckpoint_home\b/.test(fail)) {
+      send(res, 429, securityCheckpointPage(), "text/html; charset=utf-8", sid);
+      return;
+    }
     if (url.searchParams.get("openCartDrawer") === "true" && /\bcart_drawer\b/.test(fail)) {
       send(
         res,
@@ -202,12 +207,21 @@ export async function handleFixture(
       );
       return;
     }
-    send(res, 200, homePage(), "text/html; charset=utf-8", sid);
+    send(res, 200, homePage(fail), "text/html; charset=utf-8", sid);
     return;
   }
 
   if (url.pathname === "/products/aurora-mug" && method === "GET") {
+    if (/\bcheckpoint_home\b/.test(failQuery(url))) {
+      send(res, 429, securityCheckpointPage(), "text/html; charset=utf-8", sid);
+      return;
+    }
     send(res, 200, productPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/products/care-sample" && method === "GET") {
+    send(res, 200, productPage(failQuery(url)).replace("Aurora Ceramic Mug", "Care sample accessory").replace("$28.00", "$8.00"), "text/html; charset=utf-8", sid);
     return;
   }
 
@@ -227,7 +241,7 @@ export async function handleFixture(
   }
 
   if (url.pathname === "/cart.js" && method === "GET") {
-    if (/\bno_cart_js\b/.test(failQuery(url))) {
+    if (/\bno_cart_js\b|\bruggable_drawer\b|\bfake_shopify\b/.test(failQuery(url))) {
       json(res, 404, { error: "not found" }, sid);
       return;
     }

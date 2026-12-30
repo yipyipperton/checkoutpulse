@@ -46,6 +46,17 @@ export async function detectPlatform(page: Page, url: URL): Promise<ScanPlatform
   });
 }
 
+export async function confirmShopifyCartJs(page: Page, platform: ScanPlatform): Promise<ScanPlatform> {
+  if (platform !== "shopify") return platform;
+  try {
+    const cartJs = await page.request.get(new URL("/cart.js", page.url()).toString(), { timeout: 2500 });
+    if (cartJs.status() === 404) return "generic";
+  } catch {
+    // Keep the Shopify guess if the probe itself failed.
+  }
+  return platform;
+}
+
 async function readJson(url: string, allowLoopback: boolean): Promise<unknown | undefined> {
   try {
     const res = await fetchPublic(url, { headers: { "user-agent": SCAN_USER_AGENT, accept: "application/json" } }, { allowLoopback });

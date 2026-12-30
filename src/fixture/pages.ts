@@ -25,7 +25,12 @@ export function layout(title: string, body: string, extraHead = ""): string {
 </html>`;
 }
 
-export function homePage(): string {
+export function homePage(failQuery = ""): string {
+  const preferPrice = /\bprefer_price\b/.test(failQuery);
+  const links = preferPrice
+    ? `<p><a href="/products/care-sample">Care sample accessory $8.00</a></p>
+        <p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">Bestseller Aurora mug $28.00</a></p>`
+    : `<p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>`;
   return layout(
     "Home",
     `<section class="hero">
@@ -34,7 +39,7 @@ export function homePage(): string {
         <p class="muted">Small-batch ceramics</p>
         <h1>Everyday objects, made to last.</h1>
         <p class="lede">Northline Goods is a local fixture shop used to exercise CheckoutPulse. Nothing here charges a real card.</p>
-        <p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>
+        ${links}
       </div>
     </section>`,
   );
@@ -57,6 +62,10 @@ export function productPage(failQuery: string): string {
   const marketingDismiss = /\bmarketing_dismiss\b/.test(failQuery);
   const explorePopup = /\bexplore_popup\b/.test(failQuery);
   const bagDrawer = /\bbag_drawer\b/.test(failQuery);
+  const ruggableDrawer = /\bruggable_drawer\b/.test(failQuery);
+  const fakeCartMatch = /\bfake_cart_match\b/.test(failQuery);
+  const quickViewAdd = /\bquick_view_add\b/.test(failQuery);
+  const fakeShopify = /\bfake_shopify\b/.test(failQuery);
   const genericClose = /\bgeneric_close\b/.test(failQuery);
   const slowStore = /\bslow_store\b/.test(failQuery);
   const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
@@ -107,8 +116,12 @@ export function productPage(failQuery: string): string {
           <p id="product-status" class="muted" role="status"></p>
         </form>
         ${carouselAdd ? `<aside class="recommendations"><p>You may also like</p><button type="button" data-testid="add-to-cart">Add to bag</button></aside>` : ""}
+        ${quickViewAdd ? `<aside class="recommendations" data-testid="recommendations"><p>You may also like</p><button type="button" id="quick-view-add">Add to cart</button></aside>` : ""}
       </div>
     </section>
+    ${fakeCartMatch ? `<div class="cart-drawer" id="cart-drawer-shell" aria-label="cart" style="position:relative;padding:8px">Cart</div><div class="cart-item">Quantity</div>` : ""}
+    ${ruggableDrawer ? `<aside id="ruggable-drawer" class="cart-panel" role="dialog" aria-label="Shopping cart" hidden style="position:fixed;right:0;top:0;width:320px;height:100%;background:#fff;z-index:70;padding:16px"><p>Aurora Ceramic Mug</p><p>Qty 1</p><p>$28.00</p><button type="button" id="ruggable-close" aria-label="Close cart">Close</button></aside><div id="ruggable-cover" hidden style="position:fixed;inset:0;z-index:65;background:rgba(0,0,0,.2)"></div>` : ""}
+    ${quickViewAdd ? `<div id="quick-view" role="dialog" aria-label="Quick view size selector" hidden style="position:fixed;inset:20%;background:#fff;z-index:55;padding:16px"><p>Choose a size</p><button type="button" id="quick-view-close" aria-label="Close">Close</button></div>` : ""}
     ${consentOverlay ? `<div data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:24px"><div style="background:#fff;padding:16px;max-width:420px"><p>We use cookies.</p><button type="button" id="consent-reject">Reject all</button> <button type="button" id="consent-accept">Accept all</button></div></div>` : ""}
     ${consentPreferReject ? `<div id="onetrust-banner-sdk" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button> <button type="button" id="onetrust-reject-all-handler">Reject All</button> <button type="button" id="onetrust-pc-btn-handler">Cookies Settings</button></div>` : ""}
     ${consentEssential ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-all">Accept All Cookies</button> <button type="button" id="consent-essential">Accept only essential cookies</button></div>` : ""}
@@ -120,6 +133,7 @@ export function productPage(failQuery: string): string {
     ${consentFrame ? `<iframe data-testid="consent-frame" title="Cookie consent" srcdoc="<button type='button' id='frame-reject' onclick='parent.document.querySelector(&quot;[data-testid=consent-frame]&quot;).remove()'>Reject Optional</button>" style="position:fixed;inset:0;width:100%;height:100%;border:0;z-index:60;background:rgba(0,0,0,.45)"></iframe>` : ""}
     ${consentShadow ? `<div id="consent-shadow-host" data-testid="consent-shadow"></div>` : ""}
     ${sandboxFrame ? `<iframe sandbox src="about:blank" title="pixel sandbox" style="width:1px;height:1px;border:0"></iframe>` : ""}
+    ${fakeShopify ? `<link rel="stylesheet" href="https://cdn.shopify.com/s/files/1/0000/0000/t/1/assets/theme.css" />` : ""}
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
@@ -185,6 +199,25 @@ export function productPage(failQuery: string): string {
         document.getElementById('explore-dismiss')?.addEventListener('click', () => {
           fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Dismiss' }) });
           document.getElementById('explore-popup')?.remove();
+        });
+      }
+      if (/\\bquick_view_add\\b/.test(fail)) {
+        document.getElementById('quick-view-add')?.addEventListener('click', () => {
+          const panel = document.getElementById('quick-view');
+          if (panel) panel.hidden = false;
+        });
+        document.getElementById('quick-view-close')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Close' }) });
+          const panel = document.getElementById('quick-view');
+          if (panel) panel.hidden = true;
+        });
+      }
+      if (/\\bruggable_drawer\\b/.test(fail)) {
+        document.getElementById('ruggable-close')?.addEventListener('click', () => {
+          const drawer = document.getElementById('ruggable-drawer');
+          const cover = document.getElementById('ruggable-cover');
+          if (drawer) drawer.hidden = true;
+          if (cover) cover.hidden = true;
         });
       }
       if (/\\bmarketing_dismiss\\b/.test(fail)) {
@@ -290,6 +323,14 @@ export function productPage(failQuery: string): string {
           if (drawer) drawer.hidden = false;
           document.getElementById('add-to-cart').textContent = 'Add to bag';
           document.getElementById('bag-close')?.addEventListener('click', () => { if (drawer) drawer.hidden = true; });
+          return;
+        }
+        if (/\\bruggable_drawer\\b/.test(fail)) {
+          const drawer = document.getElementById('ruggable-drawer');
+          const cover = document.getElementById('ruggable-cover');
+          if (drawer) drawer.hidden = false;
+          if (cover) cover.hidden = false;
+          document.getElementById('add-to-cart').textContent = 'Add to bag';
           return;
         }
         window.location.href = '/cart' + (fail ? '?fail=' + encodeURIComponent(fail) : '');
@@ -551,6 +592,22 @@ export function botVerificationPage(): string {
       <p>Your connection needs to be verified before you can proceed.</p>
     </section>`,
   );
+}
+
+export function securityCheckpointPage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>We're verifying your browser</title>
+</head>
+<body>
+  <h1>We're verifying your browser</h1>
+  <p>Vercel Security Checkpoint</p>
+  <p>This Security Checkpoint page is checking the browser before the store loads.</p>
+  <div id="challenge-platform" class="cf-turnstile"></div>
+</body>
+</html>`;
 }
 
 export function captchaPage(): string {

@@ -1,26 +1,28 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { botProtectionMessage, detectCaptcha } from "../safety/captcha.js";
+import { botProtectionMessage, detectCaptcha, rememberMainDocumentStatus } from "../safety/captcha.js";
 import { parseRobots, pathAllowed } from "../safety/robots.js";
 import { assertPublicScanUrl, fetchPublic } from "../safety/ssrf.js";
 import { VERSION } from "../version.js";
 import {
-  cartDrawerVisible,
+  cartHasVisibleEvidence,
   clickAddToCart,
   checkoutLooksReached,
   closeCartDrawer,
   gotoWithAbortRetry,
   openCart,
   openCheckout,
+  productPageReached,
   recalledCartEvidence,
   selectVariant,
   shopifyCartItemCount,
   shopifyUiAddToCartReady,
   variantLooksSelected,
+  watchCartAddResponses,
 } from "./actions.js";
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
 import { classifyStepError, inconclusiveMessage, plainStepError } from "./classify.js";
 import { dismissConsent, isScannerInjectedError, startConsentWatcher, takeConsentDismissals } from "./consent.js";
-import { detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
+import { confirmShopifyCartJs, detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
 import {
   blockedIssue,
@@ -94,6 +96,9 @@ function attachCapture(page: Page, abortLog: AbortLog): Capture {
     capture.failedRequests.push(`${req.method()} ${req.url()} ${errorText}`);
   });
   page.on("response", (res) => {
+    if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) {
+      rememberMainDocumentStatus(page, res.status());
+    }
     if (res.status() >= 400) capture.httpErrors.push(`${res.status()} ${res.request().method()} ${res.url()}`);
   });
   return capture;
@@ -191,6 +196,9 @@ export async function pageLooksUsable(page: Page): Promise<boolean> {
       const body = document.body;
       if (!body) return false;
       const text = (body.innerText || "").replace(/\s+/g, " ").trim();
+      if (/verifying your browser|verifying your connection|security checkpoint|just a moment|attention required|access denied|challenge-platform/i.test(`${document.title} ${text}`)) {
+        return false;
+      }
       const links = body.querySelectorAll("a[href]").length;
       return text.length >= 40 || links > 0;
     })
@@ -234,11 +242,11 @@ function stepProgress(steps: ScanStep[]): number {
 }
 
 function storeProtectionBlocked(step: ScanStep): boolean {
-  return step.status === "blocked" && /store protection|bot protection|captcha|verifying your connection/i.test(step.error ?? "");
+  return step.status === "blocked" && /store protection|bot protection|captcha|verifying your connection|verifying your browser|blocks automated visitors|security checkpoint/i.test(step.error ?? "");
 }
 
 function noteForSteps(steps: ScanStep[], checkoutReached: boolean): string {
-  if (steps.some(storeProtectionBlocked)) return "Blocked by store protection.";
+  if (steps.some(storeProtectionBlocked)) return "This store blocks automated visitors.";
   const checkout = [...steps].reverse().find((step) => step.id === "open_checkout" && step.status !== "skipped");
   const cart = [...steps].reverse().find((step) => step.id === "open_cart" && step.status !== "skipped");
   const variant = steps.find((step) => step.id === "select_variant" && (step.status === "failed" || step.status === "inconclusive"));
@@ -270,7 +278,7 @@ export function scanOutcomeNote(input: {
 }): string {
   const viewports = (input.viewports ?? []).filter((viewport) => !viewport.skipped && viewport.steps.length > 0);
   if (viewports.some((viewport) => viewport.steps.some(storeProtectionBlocked))) {
-    return "Blocked by store protection.";
+    return "This store blocks automated visitors.";
   }
   if (viewports.length > 0) {
     const unfinished = viewports.filter((viewport) =>
@@ -343,7 +351,7 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
 function stepTimeout(id: ScanStepId, viewport: ScanViewport): number {
   if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
   if (id === "open_cart") return 14_000;
-  if (id === "add_to_cart") return 12_000;
+  if (id === "add_to_cart") return viewport === "mobile" ? 16_000 : 12_000;
   if (id === "select_variant") return viewport === "mobile" ? 12_000 : 10_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
@@ -376,6 +384,7 @@ async function runViewport(
   await attachSsrfGuard(context, allowLoopback, target.hostname, abortLog);
   const page = await context.newPage();
   const capture = attachCapture(page, abortLog);
+  watchCartAddResponses(page);
   const steps: ScanStep[] = [];
   const issues: ScanViewportResult["issues"] = [];
   let checkoutReached = false;
@@ -478,6 +487,7 @@ async function runViewport(
         timedOut &&
         !signal.aborted &&
         (id === "open_store" || id === "find_product") &&
+        !(await withTimeout(detectCaptcha(page), 500, signal)) &&
         (await withTimeout(pageLooksUsable(page), 500, signal))
       ) {
         status = "passed";
@@ -486,6 +496,7 @@ async function runViewport(
         timedOut &&
         !signal.aborted &&
         id === "select_variant" &&
+        (await withTimeout(productPageReached(page), 800, signal)) &&
         (await withTimeout(variantLooksSelected(page), 800, signal))
       ) {
         status = "passed";
@@ -500,20 +511,26 @@ async function runViewport(
     }
 
     await recordConsent();
+    if (id === "open_store") {
+      await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+      await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
+    }
     if (id === "select_variant" || id === "find_product") {
-      const selected = page
+      const productControl = page
         .locator(
-          "[aria-checked='true'], [aria-pressed='true'], input[type='radio']:checked + label, input[type='radio']:checked, [data-testid^='pdp-size-'][class*='selected' i], [data-size][aria-checked='true'], fieldset label[class*='selected' i], select[name='id'], select[name='variant'], [data-testid='variant-select']",
+          "form[data-testid='product-form'] [data-testid='variant-select'], form#product-form select, form[action*='/cart/add'] select, [data-testid^='pdp-size-'], fieldset.size-options, fieldset[aria-label*='size' i], [data-testid='pdp-addToBag-submit'], [data-testid='add-to-cart'], form[data-testid='product-form']",
         )
         .first();
-      if (await selected.isVisible().catch(() => false)) {
-        await selected.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
+      if (await productControl.isVisible().catch(() => false)) {
+        await productControl.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
       } else {
-        await page
-          .locator("[data-testid^='pdp-size-'], fieldset, [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button'], form[action*='/cart/add']")
-          .first()
-          .scrollIntoViewIfNeeded({ timeout: 800 })
-          .catch(() => undefined);
+        await page.locator("h1").first().scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
+      }
+    }
+    if (id === "open_cart") {
+      const cartView = page.locator("[data-testid='cart-line'], [data-testid='cart-root'], .cart-item, .line-item, [data-cart-drawer], .cart-drawer, [data-testid='bag-drawer']").first();
+      if (await cartView.isVisible().catch(() => false)) {
+        await cartView.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
       }
     }
     await page.waitForLoadState("domcontentloaded", { timeout: 800 }).catch(() => undefined);
@@ -558,7 +575,7 @@ async function runViewport(
       timings.inspectMs += Date.now() - inspectStarted;
     }
     if (status === "blocked") {
-      issues.push(blockedIssue(error ?? "Blocked by bot protection.", viewport));
+      issues.push(blockedIssue(error ?? botProtectionMessage(), viewport));
     }
     if (status === "stopped") {
       issues.push(robotsStopIssue(error ?? ROBOTS_CART_STOP_MESSAGE, viewport));
@@ -575,6 +592,10 @@ async function runViewport(
     await gotoUsable(page, target.toString(), SCAN_NAV_TIMEOUT_MS);
     pagesVisited.count += 1;
     platformRef.value = await detectPlatform(page, target);
+    const cartJsUrl = new URL("/cart.js", target.origin).toString();
+    if (platformRef.value === "shopify" && (await robotsAllows(cartJsUrl, allowLoopback, robotsCache, robotsPolicy, timings))) {
+      platformRef.value = await confirmShopifyCartJs(page, platformRef.value);
+    }
     await recordConsent();
   });
 
@@ -594,6 +615,9 @@ async function runViewport(
       pagesVisited.count += 1;
     }
     productUrlRef.value = page.url();
+    if (!(await productPageReached(page))) {
+      throw new Error(inconclusiveMessage("A product page was not reached."));
+    }
     await recordConsent();
   });
 
@@ -647,7 +671,7 @@ async function runViewport(
             : "robots.txt disallows the cart page. /cart.js did not confirm items, so the scan relied on the product-page cart signal.",
         );
       } else {
-        const drawer = await cartDrawerVisible(page);
+        const drawer = await cartHasVisibleEvidence(page);
         notes.push(
           drawer
             ? "Cart was confirmed from the cart drawer because robots.txt disallows the cart page."

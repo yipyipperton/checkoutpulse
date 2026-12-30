@@ -43,6 +43,14 @@ describe("product selection", () => {
     ]);
     expect(picked?.url).toContain("/mug");
   });
+
+  it("prefers a featured product above the checkout minimum over a cheap accessory", () => {
+    const picked = pickShopifyProduct([
+      { title: "Care sample accessory", handle: "care-sample", product_type: "Accessory", tags: ["sample"], variants: [{ id: 1, available: true, price: "8.00", requires_shipping: true }] },
+      { title: "Everyday runner", handle: "everyday-runner", product_type: "Shoes", tags: ["bestseller"], variants: [{ id: 2, available: true, price: "28.00", requires_shipping: true }] },
+    ]);
+    expect(picked?.handle).toBe("everyday-runner");
+  });
 });
 
 describe("scan robots handling", () => {
@@ -72,6 +80,12 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("GET https://cdn.yofi.ai/pixel 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://api.segment.io/v1/t 200", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("404 https://cdn.attn.tv/tag.js", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("404 https://ads.nextdoor.com/pixel", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("403 https://www.redditstatic.com/ads/pixel.js", "www.ruggable.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("404 https://static.criteo.net/js/ld/ld.js", "www.bombas.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("Cloudflare Turnstile widget failed", "www.bombas.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("404 https://www.gymshark.com/cart.js", "www.gymshark.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("500 https://www.allbirds.com/cart.js", "www.allbirds.com")).toBe(false);
     const pixel = networkIssues(
       "open_store",
       "desktop",
@@ -288,11 +302,11 @@ describe("scan outcome notes and navigation retry", () => {
       scanOutcomeNote({
         steps: [
           { id: "add_to_cart", name: "Add to cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
-          { id: "open_cart", name: "Open cart", status: "blocked", durationMs: 10, error: "Blocked by store protection.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "blocked", durationMs: 10, error: "This store blocks automated visitors.", consoleErrors: [], httpErrors: [], failedRequests: [] },
         ],
         checkoutReached: false,
       }),
-    ).toBe("Blocked by store protection.");
+    ).toBe("This store blocks automated visitors.");
     expect(
       scanOutcomeNote({
         steps: [],
@@ -317,12 +331,12 @@ describe("scan outcome notes and navigation retry", () => {
             checkoutReached: false,
             issues: [],
             steps: [
-              { id: "open_store", name: "Open store", status: "blocked", durationMs: 10, error: "Blocked by store protection.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+              { id: "open_store", name: "Open store", status: "blocked", durationMs: 10, error: "This store blocks automated visitors.", consoleErrors: [], httpErrors: [], failedRequests: [] },
             ],
           },
         ],
       }),
-    ).toBe("Blocked by store protection.");
+    ).toBe("This store blocks automated visitors.");
     expect(
       scanOutcomeNote({
         steps: [],

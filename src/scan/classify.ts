@@ -44,6 +44,13 @@ const BENIGN_THIRD_PARTY = [
   /ads-twitter\.com/i,
   /clarity\.ms/i,
   /bing\.com/i,
+  /nextdoor\.com/i,
+  /reddit\.com/i,
+  /redditstatic\.com/i,
+  /criteo\.com/i,
+  /criteo\.net/i,
+  /turnstile/i,
+  /challenges\.cloudflare\.com/i,
 ];
 
 export function hostnameOf(value: string): string | undefined {
@@ -63,12 +70,13 @@ export function isFirstPartyHost(host: string, storeHost: string): boolean {
 }
 
 export function isBenignThirdPartyNoise(entry: string, storeHost: string): boolean {
+  if (/\/cart\.js/i.test(entry) && /\b404\b/.test(entry)) return true;
   if (BENIGN_THIRD_PARTY.some((pattern) => pattern.test(entry))) return true;
   const host = hostnameOf(entry);
   if (!host) {
     return /shop\.app|content security policy|csp/i.test(entry) && /shop\.app|shopify/i.test(entry);
   }
-  return !isFirstPartyHost(host, storeHost) && /403|csp|content security policy|blocked/i.test(entry);
+  return !isFirstPartyHost(host, storeHost) && /\b4\d\d\b|csp|content security policy|blocked/i.test(entry);
 }
 
 export function partitionNetworkEvidence(
@@ -86,7 +94,7 @@ export function partitionNetworkEvidence(
 
 export function classifyStepError(message: string): OutcomeKind {
   if (/robots\.txt/i.test(message)) return "stopped";
-  if (/bot protection|captcha|store protection|verifying your connection/i.test(message)) return "blocked";
+  if (/bot protection|captcha|store protection|blocks automated visitors|verifying your connection|verifying your browser|security checkpoint/i.test(message)) return "blocked";
   if (
     /could not find|couldn't find|timed out|timeout|page visit cap|ran out of time|checkoutpulse couldn't/i.test(message)
   ) {
