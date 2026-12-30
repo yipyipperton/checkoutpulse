@@ -16,7 +16,7 @@ import {
 } from "./actions.js";
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
 import { classifyStepError, inconclusiveMessage } from "./classify.js";
-import { dismissConsent } from "./consent.js";
+import { dismissConsent, startConsentWatcher, takeConsentDismissals } from "./consent.js";
 import { detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
 import {
@@ -317,10 +317,16 @@ async function runViewport(
   const issues: ScanViewportResult["issues"] = [];
   let checkoutReached = false;
   let halted = false;
-  const recordConsent = async () => {
-    const dismissed = await dismissConsent(page);
-    if (dismissed) issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
+  const flushConsent = async () => {
+    for (const dismissed of await takeConsentDismissals(page)) {
+      issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
+    }
   };
+  const recordConsent = async () => {
+    await dismissConsent(page);
+    await flushConsent();
+  };
+  const stopConsentWatcher = startConsentWatcher(page);
 
   const runStep = async (id: ScanStepId, action: () => Promise<void>) => {
     if (stepLimit && !stepLimit.includes(id)) {
@@ -370,12 +376,7 @@ async function runViewport(
     let error: string | undefined;
     const timeoutMs = stepTimeout(id);
     try {
-      const dismissed = await dismissConsent(page);
-      if (dismissed) issues.push(consentIssue(`Dismissed a cookie or consent banner (${dismissed}).`, viewport));
-      const recordConsent = async () => {
-        const later = await dismissConsent(page);
-        if (later) issues.push(consentIssue(`Dismissed a cookie or consent banner (${later}).`, viewport));
-      };
+      await recordConsent();
       const captcha = await detectCaptcha(page);
       if (captcha) {
         throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
@@ -431,6 +432,7 @@ async function runViewport(
       }
     }
 
+    await recordConsent();
     const sliced = sliceCapture(capture, marks);
     const durationMs = Date.now() - started;
     const step: ScanStep = {
@@ -594,6 +596,8 @@ async function runViewport(
     if (submitted) throw new Error("The scan stopped because a confirmation page appeared unexpectedly.");
   });
 
+  stopConsentWatcher();
+  await flushConsent();
   await context.close().catch(() => undefined);
 
   return {

@@ -134,7 +134,8 @@ export function productPage(failQuery: string): string {
         root.getElementById('shadow-reject').addEventListener('click', () => host.remove());
       }
       if (/\\bconsent_late\\b/.test(fail)) {
-        setTimeout(() => {
+        const showLateBanner = () => {
+          if (document.querySelector('[data-testid="consent-banner"]') || document.body.dataset.consentDismissed === '1') return;
           const banner = document.createElement('div');
           banner.dataset.testid = 'consent-banner';
           banner.setAttribute('role', 'dialog');
@@ -142,8 +143,14 @@ export function productPage(failQuery: string): string {
           banner.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:24px';
           banner.innerHTML = '<div style="background:#fff;padding:16px"><p>Optional cookies</p><button type="button" id="consent-reject-optional">Reject Optional</button></div>';
           document.body.appendChild(banner);
-          document.getElementById('consent-reject-optional').addEventListener('click', () => banner.remove());
-        }, 700);
+          document.body.dataset.consentShown = '1';
+          document.getElementById('consent-reject-optional').addEventListener('click', () => {
+            document.body.dataset.consentDismissed = '1';
+            banner.remove();
+          });
+        };
+        document.addEventListener('pointerdown', showLateBanner, true);
+        setTimeout(showLateBanner, 700);
       }
       document.querySelectorAll('[data-size]').forEach((button) => {
         button.addEventListener('click', () => {

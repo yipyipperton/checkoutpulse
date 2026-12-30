@@ -198,6 +198,7 @@ test("dismisses a late Reject Optional banner", async () => {
   });
 
   expect(report.issues.some((issue) => issue.check === "consent_dismissed")).toBe(true);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /Reject Optional|reject optional/i.test(issue.evidence.join(" ") + issue.message))).toBe(true);
   expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
 });
 
