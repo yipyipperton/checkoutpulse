@@ -385,7 +385,11 @@ function withSearch(path: string, page: Page): string {
 
 export async function shopifyCartItemCount(page: Page, origin: string): Promise<number | undefined> {
   try {
-    const res = await page.request.get(new URL("/cart.js", origin).toString(), { timeout: 4000 });
+    const cartJs = new URL("/cart.js", origin);
+    if (/^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(origin).hostname)) {
+      cartJs.search = new URL(page.url()).search;
+    }
+    const res = await page.request.get(cartJs.toString(), { timeout: 4000 });
     if (!res.ok()) return undefined;
     const data = (await res.json()) as { item_count?: number };
     return typeof data.item_count === "number" ? data.item_count : undefined;
@@ -409,9 +413,11 @@ export async function cartDomHasItems(page: Page): Promise<boolean> {
         return false;
       }
       const lines = document.querySelectorAll(
-        "[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], cart-items .cart-item",
+        "[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], cart-items .cart-item, .cart__items .cart-item, .line-item, [class*='line-item'], form[action*='/cart'] tr, form[action*='/cart'] .cart-item, #cart .cart-item, cart-items [id^='CartItem']",
       );
       if (lines.length > 0) return true;
+      const cartForm = document.querySelector("form[action*='/cart'], cart-items, .cart__items, #cart");
+      if (cartForm && /qty|quantity|remove/i.test(cartForm.textContent ?? "") && !/cart is empty/i.test(cartForm.textContent ?? "")) return true;
       return /\/cart|\/bag|\/basket/i.test(location.pathname) && /qty|quantity|remove/i.test(text) && !/cart is empty/i.test(text);
     })
     .catch(() => false);
@@ -429,18 +435,27 @@ export async function openCart(
       const visible = page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 8000 }).catch(() => undefined);
       await Promise.race([navigation, visible]);
     }
-    const lineVisible = await page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 10_000 }).then(() => true).catch(() => false);
-    if (!lineVisible) await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
-    const fixtureCount = await fixtureCartCount(page);
-    if (!fixtureCount && !lineVisible) throw new Error("Add to cart failed: the cart stayed empty.");
-    return;
+    const cartJsCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
+    if (cartJsCount !== undefined && cartJsCount > 0) return;
+    const lineVisible = await page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 2500 }).then(() => true).catch(() => false);
+    if (!lineVisible) {
+      await page
+        .waitForFunction(
+          () =>
+            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], .line-item, cart-items .cart-item, form[action*='/cart'] .cart-item, form[action*='/cart'] tr").length > 0,
+          undefined,
+          { timeout: 2500 },
+        )
+        .catch(() => undefined);
+    }
+    if ((await cartDomHasItems(page)) || lineVisible) return;
+    throw new Error(inconclusiveMessage("The cart page did not show line items."));
   }
 
   let confirmedCount: number | undefined;
-  if (platform === "shopify" && options.cartJsAllowed !== false) {
+  if (options.cartJsAllowed !== false) {
     confirmedCount = await shopifyCartItemCount(page, origin);
   }
-
   if ((await cartDrawerVisible(page)) && (await cartDomHasItems(page) || (confirmedCount !== undefined && confirmedCount > 0))) {
     return;
   }
@@ -461,7 +476,7 @@ export async function openCart(
       const itemsVisible = page
         .waitForFunction(
           () =>
-            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item]").length > 0,
+            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], .line-item, cart-items .cart-item, form[action*='/cart'] tr").length > 0,
           undefined,
           { timeout: 8000 },
         )

@@ -139,7 +139,12 @@ export function networkIssues(
   countSlow = true,
 ): ScanIssue[] {
   const issues: ScanIssue[] = [];
-  const clean = (entries: string[]) => entries.filter((entry) => !abortLog?.matchesText(entry));
+  const clean = (entries: string[]) =>
+    entries.filter(
+      (entry) =>
+        !abortLog?.matchesText(entry) &&
+        !/Blocked script execution in ['"]about:blank|__cpRecordConsent|__cpConsent/i.test(entry),
+    );
   const mixedConsole = clean(consoleErrors).map(mixedContentFromConsole).filter((value): value is string => Boolean(value));
   const consoleSplit = partitionNetworkEvidence(
     clean(consoleErrors).filter((entry) => !mixedContentFromConsole(entry)),

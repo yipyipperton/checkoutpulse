@@ -39,6 +39,7 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+const consentClicks: string[] = [];
 
 function publicDir(): string {
   const here = fileURLToPath(new URL(".", import.meta.url));
@@ -151,6 +152,24 @@ export async function handleFixture(
     return;
   }
 
+  if (url.pathname === "/api/consent-clicks" && method === "GET") {
+    json(res, 200, { clicks: consentClicks }, sid);
+    return;
+  }
+
+  if (url.pathname === "/api/consent-reset" && method === "POST") {
+    consentClicks.length = 0;
+    json(res, 200, { ok: true }, sid);
+    return;
+  }
+
+  if (url.pathname === "/api/consent-click" && method === "POST") {
+    const body = JSON.parse((await readBody(req)) || "{}") as { label?: string };
+    consentClicks.push(String(body.label || "consent"));
+    json(res, 200, { ok: true, count: consentClicks.length }, sid);
+    return;
+  }
+
   if (url.pathname === "/robots.txt") {
     send(res, 200, robotsBody, "text/plain; charset=utf-8", sid);
     return;
@@ -179,6 +198,20 @@ export async function handleFixture(
 
   if (url.pathname === "/cart" && method === "GET") {
     send(res, 200, cartPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/cart.js" && method === "GET") {
+    const hideCount = /\bcart_dawn\b|\bcart_custom\b/.test(failQuery(url));
+    json(
+      res,
+      200,
+      {
+        item_count: hideCount ? 0 : session.items.reduce((sum, item) => sum + item.qty, 0),
+        items: hideCount ? [] : session.items,
+      },
+      sid,
+    );
     return;
   }
 

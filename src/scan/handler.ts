@@ -2,6 +2,7 @@ import { assertPublicScanUrl } from "../safety/ssrf.js";
 import { acquireScanSlot, releaseScanSlot } from "./launch.js";
 import { checkRateLimit, clientIp } from "./ratelimit.js";
 import { runQuickScan, shapeScanReport } from "./runner.js";
+import { SCAN_PLATFORM_LIMIT_MS, SCAN_TOTAL_BUDGET_MS } from "./ua.js";
 
 export interface ScanHandlerOptions {
   allowLoopback?: boolean;
@@ -48,6 +49,7 @@ export async function handleScanRequest(request: Request, options: ScanHandlerOp
     return json({ error: err instanceof Error ? err.message : "Invalid URL." }, 400);
   }
 
+  const requestStarted = Date.now();
   const ip = clientIp(request.headers);
   const limited = checkRateLimit(ip, target.hostname);
   if (!limited.ok) {
@@ -59,11 +61,13 @@ export async function handleScanRequest(request: Request, options: ScanHandlerOp
   }
 
   try {
+    const remaining = SCAN_PLATFORM_LIMIT_MS - (Date.now() - requestStarted) - 5_000;
     const report = shapeScanReport(
       await runQuickScan({
         url: target.toString(),
         allowLoopback,
         viewports: ["desktop", "mobile"],
+        totalBudgetMs: Math.min(SCAN_TOTAL_BUDGET_MS, Math.max(15_000, remaining)),
       }),
     );
     const payload = JSON.stringify(report);

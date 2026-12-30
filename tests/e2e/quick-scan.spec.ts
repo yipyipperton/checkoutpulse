@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { chromium } from "playwright-core";
 import { startFixtureServer } from "../../src/fixture/server.js";
+import { cartDomHasItems } from "../../src/scan/actions.js";
 import { runQuickScan } from "../../src/scan/runner.js";
 import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
 
@@ -25,6 +27,9 @@ test("healthy fixture quick scan reaches checkout and stops before submit", asyn
   expect(report.viewports[0]?.steps.some((step) => /pay|submit|confirmation/i.test(step.id))).toBe(false);
   expect(report.notes[0]).toBe("Reached checkout page, stopped before submit.");
   expect(report.notes.some((note) => /Overhead outside recorded steps/i.test(note))).toBe(true);
+  for (const step of report.viewports[0]?.steps.filter((item) => item.status !== "skipped") ?? []) {
+    expect(step.screenshotJpeg).toMatch(/^data:image\/jpeg/);
+  }
 });
 
 test("detects a broken add to cart on the fixture store", async () => {
@@ -226,6 +231,114 @@ test("passes the cart step when line items are visible before the load event", a
   const cart = report.viewports[0]?.steps.find((step) => step.id === "open_cart");
   expect(cart?.status).toBe("passed");
   expect(cart?.screenshotJpeg).toMatch(/^data:image\/jpeg/);
+});
+
+test("does not re-click a consent banner that stays on the page", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const started = Date.now();
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_loop`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(Date.now() - started).toBeLessThan(30_000);
+  expect(clicks.clicks.length).toBeLessThanOrEqual(3);
+  expect(clicks.clicks.length).toBeGreaterThan(0);
+  expect(report.issues.filter((issue) => issue.check === "consent_dismissed").length).toBeLessThanOrEqual(1);
+  expect(report.issues.some((issue) => /reject optional\|reject all|accept all\|accept|\^\(close/i.test(issue.evidence.join(" ")))).toBe(false);
+});
+
+test("prefers Reject All over Accept All Cookies in the same banner", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_prefer_reject`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toEqual(["Reject All"]);
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /Reject All/.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+});
+
+test("does not click a generic Close control outside a consent container", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=generic_close`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toEqual([]);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("ignores sandbox about:blank script errors from injected consent code", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=sandbox_frame`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.checkoutReached).toBe(true);
+  expect(report.issues.some((issue) => /Blocked script execution in ['"]about:blank/i.test(issue.evidence.join(" ") + issue.message))).toBe(false);
+  expect(report.viewports[0]?.steps.some((step) => step.consoleErrors.some((entry) => /Blocked script execution/i.test(entry)))).toBe(false);
+});
+
+test("finishes a slow store with late banners and heavy DOM mutations", async () => {
+  const started = Date.now();
+  const report = await runQuickScan({
+    url: `${BASE}?fail=slow_store`,
+    allowLoopback: true,
+    viewports: ["desktop", "mobile"],
+  });
+
+  expect(Date.now() - started).toBeLessThan(60_000);
+  expect(report.viewports.find((item) => item.viewport === "mobile")?.skipped).toBeFalsy();
+  expect(report.issues.filter((issue) => issue.check === "consent_dismissed").length).toBeLessThanOrEqual(2);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  for (const viewport of report.viewports.filter((item) => !item.skipped)) {
+    for (const step of viewport.steps.filter((item) => item.status !== "skipped" && item.durationMs > 0)) {
+      expect(step.screenshotJpeg).toMatch(/^data:image\/jpeg/);
+    }
+  }
+});
+
+test("detects Shopify Dawn and custom theme cart line items", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    for (const mode of ["cart_dawn", "cart_custom"]) {
+      await page.goto(`http://127.0.0.1:4173/cart?fail=${mode}`);
+      expect(await cartDomHasItems(page)).toBe(true);
+      const report = await runQuickScan({
+        url: `${BASE}?fail=${mode}`,
+        allowLoopback: true,
+        viewports: ["desktop"],
+      });
+      expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).toBe("passed");
+      expect(report.checkoutReached).toBe(true);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("treats /cart.js item_count as cart evidence when line items are missing from the DOM", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=cart_js_only`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "open_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
 });
 
 test("still starts mobile when desktop is capped", async () => {

@@ -16,7 +16,7 @@ import {
 } from "./actions.js";
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
 import { classifyStepError, inconclusiveMessage } from "./classify.js";
-import { dismissConsent, startConsentWatcher, takeConsentDismissals } from "./consent.js";
+import { dismissConsent, isScannerInjectedError, startConsentWatcher, takeConsentDismissals } from "./consent.js";
 import { detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
 import {
@@ -74,11 +74,16 @@ function attachCapture(page: Page, abortLog: AbortLog): Capture {
     if (msg.type() !== "error") return;
     const text = msg.text();
     if (isFailedToLoadResource(text)) return;
+    if (isScannerInjectedError(text)) return;
     const location = msg.location().url;
     if (location && abortLog.has(location)) return;
     capture.consoleErrors.push(location ? `${text} (${location})` : text);
   });
-  page.on("pageerror", (err) => capture.consoleErrors.push(err.stack ? `${err.message}\n${err.stack}` : err.message));
+  page.on("pageerror", (err) => {
+    const text = err.stack ? `${err.message}\n${err.stack}` : err.message;
+    if (isScannerInjectedError(text)) return;
+    capture.consoleErrors.push(text);
+  });
   page.on("requestfailed", (req) => {
     if (abortLog.has(req.url())) return;
     const errorText = req.failure()?.errorText ?? "failed";
@@ -99,13 +104,43 @@ function sliceCapture(capture: Capture, marks: { c: number; h: number; f: number
   };
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+async function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abort = new AbortController();
+  const onAbort = () => abort.abort();
+  try {
+    if (signal?.aborted) return undefined;
+    signal?.addEventListener("abort", onAbort, { once: true });
+    return await Promise.race([
+      promise.catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), Math.max(0, ms));
+        abort.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function raceDeadline<T>(work: Promise<T>, ms: number, signal: AbortSignal, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    void work.catch(() => undefined);
     return await Promise.race([
-      promise,
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), ms);
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), Math.max(0, ms));
+      }),
+      new Promise<T>((_, reject) => {
+        if (signal.aborted) {
+          reject(new Error(inconclusiveMessage("Scan ran out of time before this step.")));
+          return;
+        }
+        signal.addEventListener("abort", () => reject(new Error(inconclusiveMessage("Scan ran out of time before this step."))), {
+          once: true,
+        });
       }),
     ]);
   } finally {
@@ -113,26 +148,27 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-async function screenshotJpeg(page: Page, timings?: { screenshotMs: number }, deadline?: number): Promise<string | undefined> {
+async function screenshotJpeg(page: Page, timings?: { screenshotMs: number }, signal?: AbortSignal): Promise<string | undefined> {
   const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (deadline && Date.now() > deadline - 300) return undefined;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const blank = await withTimeout(
-        page.evaluate(() => (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().length < 20).catch(() => true),
-        250,
-      );
-      if (blank) await new Promise((resolve) => setTimeout(resolve, 200));
-      try {
-        const buf = await page.screenshot({ type: "jpeg", quality: 32, fullPage: false, animations: "disabled", timeout: 800 });
-        if (buf.byteLength > 1200 || attempt === 1) return `data:image/jpeg;base64,${buf.toString("base64")}`;
-      } catch {
-        if (attempt === 1) return undefined;
-      }
-      if (deadline && Date.now() > deadline - 300) return undefined;
-    }
+    if (page.isClosed()) return undefined;
+    const shot = page
+      .screenshot({ type: "jpeg", quality: 32, fullPage: false, animations: "disabled", timeout: 1200 })
+      .catch(() => undefined);
+    const buf = await Promise.race([
+      shot,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 1500);
+        signal?.addEventListener("abort", () => resolve(undefined), { once: true });
+      }),
+    ]);
+    if (!buf) return undefined;
+    return `data:image/jpeg;base64,${buf.toString("base64")}`;
+  } catch {
     return undefined;
   } finally {
+    if (timer) clearTimeout(timer);
     if (timings) timings.screenshotMs += Date.now() - started;
   }
 }
@@ -323,8 +359,8 @@ async function runViewport(
     }
   };
   const recordConsent = async () => {
-    await dismissConsent(page);
-    await flushConsent();
+    await withTimeout(dismissConsent(page), 1500, signal);
+    await withTimeout(flushConsent(), 1000, signal);
   };
   const stopConsentWatcher = await startConsentWatcher(page);
 
@@ -374,41 +410,27 @@ async function runViewport(
     const marks = { c: capture.consoleErrors.length, h: capture.httpErrors.length, f: capture.failedRequests.length };
     let status: ScanStepStatus = "passed";
     let error: string | undefined;
-    const timeoutMs = stepTimeout(id);
+    const timeoutMs = Math.max(500, Math.min(stepTimeout(id), deadline - Date.now()));
     try {
-      await recordConsent();
-      const captcha = await detectCaptcha(page);
-      if (captcha) {
-        throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          action(),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(inconclusiveMessage(`Step timed out after ${timeoutMs} ms.`))), timeoutMs);
-          }),
-          new Promise((_, reject) => {
-            if (signal.aborted) {
-              reject(new Error(inconclusiveMessage("Scan ran out of time before this step.")));
-              return;
-            }
-            signal.addEventListener(
-              "abort",
-              () => reject(new Error(inconclusiveMessage("Scan ran out of time before this step."))),
-              { once: true },
-            );
-          }),
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      await recordConsent();
-      await assertPageUrlSafe(page, allowLoopback);
-      const captchaAfter = await detectCaptcha(page);
-      if (captchaAfter) {
-        throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
-      }
+      await raceDeadline(
+        (async () => {
+          await recordConsent();
+          const captcha = await withTimeout(detectCaptcha(page), 1500, signal);
+          if (captcha) {
+            throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
+          }
+          await action();
+          await recordConsent();
+          await withTimeout(assertPageUrlSafe(page, allowLoopback), 1500, signal);
+          const captchaAfter = await withTimeout(detectCaptcha(page), 1500, signal);
+          if (captchaAfter) {
+            throw Object.assign(new Error("Blocked by bot protection."), { blocked: true });
+          }
+        })(),
+        timeoutMs,
+        signal,
+        inconclusiveMessage(`Step timed out after ${timeoutMs} ms.`),
+      );
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       if (err && typeof err === "object" && "blocked" in err) status = "blocked";
@@ -419,7 +441,7 @@ async function runViewport(
         timedOut &&
         !signal.aborted &&
         (id === "open_store" || id === "find_product") &&
-        (await pageLooksUsable(page))
+        (await withTimeout(pageLooksUsable(page), 500, signal))
       ) {
         status = "passed";
         error = undefined;
@@ -427,7 +449,7 @@ async function runViewport(
         halted = true;
       } else if (id === "add_to_cart" || id === "select_variant") {
         halted = true;
-      } else if (signal.aborted || Date.now() > deadline || !(await pageLooksUsable(page)) || id === "open_store") {
+      } else if (signal.aborted || Date.now() > deadline || !(await withTimeout(pageLooksUsable(page), 500, signal)) || id === "open_store") {
         halted = true;
       }
     }
@@ -442,7 +464,7 @@ async function runViewport(
       durationMs,
       url: page.url(),
       error,
-      screenshotJpeg: signal.aborted ? undefined : await screenshotJpeg(page, timings, deadline),
+      screenshotJpeg: await screenshotJpeg(page, timings, signal),
       consoleErrors: sliced.consoleErrors,
       httpErrors: sliced.httpErrors,
       failedRequests: sliced.failedRequests,
@@ -464,7 +486,7 @@ async function runViewport(
     );
     if (status === "passed" && !light) {
       const inspectStarted = Date.now();
-      issues.push(...(await inspectVisitedPage(page, id, viewport, allowLoopback, abortLog, target.hostname)));
+      issues.push(...((await withTimeout(inspectVisitedPage(page, id, viewport, allowLoopback, abortLog, target.hostname), 2500, signal)) ?? []));
       timings.inspectMs += Date.now() - inspectStarted;
     }
     if (status === "blocked") {
@@ -573,7 +595,7 @@ async function runViewport(
 
   const cartStep = steps.find((step) => step.id === "open_cart");
   if (cartStep && !cartStep.screenshotJpeg && cartStep.status !== "skipped") {
-    cartStep.screenshotJpeg = await screenshotJpeg(page, timings, deadline);
+    cartStep.screenshotJpeg = await screenshotJpeg(page, timings, signal);
   }
 
   await runStep("open_checkout", async () => {
@@ -651,8 +673,9 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
   const contexts: BrowserContext[] = [];
+  const desktopContexts: BrowserContext[] = [];
   controller.signal.addEventListener("abort", () => {
-    for (const context of contexts) void context.close().catch(() => undefined);
+    for (const context of [...contexts, ...desktopContexts]) void context.close().catch(() => undefined);
   });
   const desktopController = new AbortController();
   const desktopTimer = setTimeout(() => {
@@ -691,25 +714,51 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
         continue;
       }
       try {
-        results.push(
-          await runViewport(
-            browser,
-            target,
-            viewport,
-            allowLoopback,
-            viewport === "desktop" ? desktopDeadline : deadline,
-            robotsCache,
-            viewportPages[index]!,
-            platformRef,
-            robotsPolicy,
-            viewport === "mobile",
-            notes,
-            viewport === "desktop" && viewports.includes("mobile") ? desktopController.signal : controller.signal,
-            contexts,
-            productUrlRef,
-            timings,
-          ),
+        const viewportContexts = viewport === "desktop" && viewports.includes("mobile") ? desktopContexts : contexts;
+        const viewportWork = runViewport(
+          browser,
+          target,
+          viewport,
+          allowLoopback,
+          viewport === "desktop" ? desktopDeadline : deadline,
+          robotsCache,
+          viewportPages[index]!,
+          platformRef,
+          robotsPolicy,
+          viewport === "mobile",
+          notes,
+          viewport === "desktop" && viewports.includes("mobile") ? desktopController.signal : controller.signal,
+          viewportContexts,
+          productUrlRef,
+          timings,
         );
+        if (viewport === "desktop" && viewports.includes("mobile")) {
+          const capMs = Math.max(1000, desktopDeadline - Date.now() + 2500);
+          const raced = await Promise.race([
+            viewportWork.then((value) => ({ value })),
+            new Promise<{ value?: ScanViewportResult }>((resolve) => {
+              setTimeout(() => resolve({}), capMs);
+            }),
+          ]);
+          if (raced.value) {
+            results.push(raced.value);
+          } else {
+            desktopController.abort();
+            for (const context of desktopContexts) void context.close().catch(() => undefined);
+            const late = await Promise.race([
+              viewportWork,
+              new Promise<ScanViewportResult>((resolve) => {
+                setTimeout(
+                  () => resolve(unfinishedViewport("desktop", inconclusiveMessage("Desktop ran out of its time share."))),
+                  2000,
+                );
+              }),
+            ]);
+            results.push(late);
+          }
+        } else {
+          results.push(await viewportWork);
+        }
       } catch (err) {
         const reason = err instanceof Error ? err.message : "The viewport scan did not finish.";
         results.push(unfinishedViewport(viewport, inconclusiveMessage(reason)));
@@ -723,7 +772,7 @@ export async function runQuickScan(options: QuickScanOptions): Promise<QuickScan
   } finally {
     clearTimeout(timer);
     clearTimeout(desktopTimer);
-    await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+    await Promise.all([...contexts, ...desktopContexts].map((context) => context.close().catch(() => undefined)));
     if (!isServerlessRuntime()) await closeScanBrowser();
   }
 

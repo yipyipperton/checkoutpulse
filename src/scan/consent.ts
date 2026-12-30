@@ -1,67 +1,30 @@
 import type { Frame, Page } from "playwright-core";
 
-const REJECT_TEXT = /reject optional|reject all|decline|necessary only|only necessary/i;
-const CLOSE_TEXT = /^(close|dismiss)$/i;
-const ACCEPT_TEXT = /accept all|accept|got it|allow all|i agree/i;
-
-const REJECT_SELECTORS = [
-  "#onetrust-reject-all-handler",
-  "#CybotCookiebotDialogBodyButtonDecline",
-  "#didomi-notice-disagree-button",
-];
-
-const CLOSE_SELECTORS = ["#onetrust-close-btn-container button", "button[aria-label*='close' i]"];
-
-const ACCEPT_SELECTORS = [
-  "#onetrust-accept-btn-handler",
-  "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
-  "#shopify-pc__banner__btn-accept",
-  "#didomi-notice-agree-button",
-  "#truste-consent-button",
-];
-
 const dismissalLog = new WeakMap<Page, string[]>();
 const dismissalLocks = new WeakMap<Page, Promise<void>>();
+const scanDismissals = new WeakMap<Page, number>();
 
-function rememberDismissal(page: Page, label: string): void {
-  const list = dismissalLog.get(page) ?? [];
-  list.push(label);
-  dismissalLog.set(page, list);
-}
-
-export async function takeConsentDismissals(page: Page): Promise<string[]> {
-  const list = [...(dismissalLog.get(page) ?? [])];
-  dismissalLog.set(page, []);
-  if (page.isClosed()) return list;
-  for (const frame of page.frames()) {
-    const fromPage = await frame
-      .evaluate(() => {
-        const state = window as unknown as { __cpConsentDismissals?: string[] };
-        const found = state.__cpConsentDismissals ?? [];
-        state.__cpConsentDismissals = [];
-        return found;
-      })
-      .catch(() => [] as string[]);
-    list.push(...fromPage);
-  }
-  return list;
-}
-
-const CONSENT_OBSERVER = `(() => {
+const CONSENT_DISMISS = `(() => {
   const state = window;
-  if (state.__cpConsentWatch) return;
-  state.__cpConsentWatch = true;
   state.__cpConsentDismissals = state.__cpConsentDismissals || [];
-  const reject = /reject optional|reject all|decline|necessary only|only necessary/i;
+  state.__cpConsentAttempts = state.__cpConsentAttempts || 0;
+  const reject = /reject optional|reject all|decline|necessary only|only necessary|necessary cookies only|confirm my choices/i;
   const close = /^(close|dismiss)$/i;
-  const accept = /accept all|accept|got it|allow all|i agree/i;
+  const accept = /accept all cookies|accept all|accept|got it|allow all|i agree/i;
+  const settings = /cookie settings|cookies settings|manage cookies|customize/i;
+  const consentHint = /cookie|consent|privacy|onetrust|cookiebot|didomi|truste|shopify-pc/i;
   const visible = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
     const rect = el.getBoundingClientRect();
     return rect.width >= 2 && rect.height >= 2;
   };
-  const labelOf = (el) => ((el.getAttribute("aria-label") || "") + " " + (el.textContent || "")).replace(/\\s+/g, " ").trim();
-  const roots = () => {
-    const found = [document];
+  const labelOf = (el) => {
+    const text = (el.textContent || "").replace(/\\s+/g, " ").trim();
+    const aria = (el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
+    return text || aria;
+  };
+  const rootsOf = (doc) => {
+    const found = [doc];
     const visit = (root) => {
       for (const el of Array.from(root.querySelectorAll("*"))) {
         if (el.shadowRoot) {
@@ -70,49 +33,171 @@ const CONSENT_OBSERVER = `(() => {
         }
       }
     };
-    visit(document);
+    visit(doc);
     return found;
   };
-  const inConsentUi = (el) => Boolean(el.closest("[role='dialog'], [data-testid='consent-banner'], [id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='onetrust' i], [class*='onetrust' i], #shopify-pc__banner"));
-  const clickMatch = (pattern) => {
-    for (const root of roots()) {
-      for (const node of Array.from(root.querySelectorAll("button, [role='button'], a"))) {
-        const text = labelOf(node);
-        if (!pattern.test(text) || !visible(node) || !inConsentUi(node)) continue;
-        node.click();
-        const label = text || pattern.source;
-        state.__cpConsentDismissals.push(label);
-        if (typeof state.__cpRecordConsent === "function") state.__cpRecordConsent(label);
-        return true;
+  const buttonsIn = (container) => {
+    const found = [];
+    const collect = (root) => {
+      for (const node of Array.from(root.querySelectorAll("button, [role='button'], a"))) found.push(node);
+      for (const el of Array.from(root.querySelectorAll("*"))) {
+        if (el.shadowRoot) collect(el.shadowRoot);
       }
-    }
+    };
+    collect(container);
+    if (container.shadowRoot) collect(container.shadowRoot);
+    return found;
+  };
+  const containerVisible = (container) => {
+    if (visible(container) || container.getClientRects().length > 0) return true;
+    if (container.shadowRoot) return buttonsIn(container).some((node) => visible(node));
     return false;
   };
-  const dismiss = () => clickMatch(reject) || clickMatch(close) || clickMatch(accept);
-  const watchShadows = () => {
-    for (const root of roots()) {
-      if (root !== document && !root.__cpObserved) {
-        root.__cpObserved = true;
-        observer.observe(root, { childList: true, subtree: true });
+  const pick = (container, allowClose) => {
+    const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
+    const match = (pattern) => buttons.find((node) => pattern.test(labelOf(node)));
+    return match(reject) || (allowClose ? match(close) : null) || match(accept) || match(settings) || null;
+  };
+  const containersIn = (doc) => {
+    const found = [];
+    for (const root of rootsOf(doc)) {
+      for (const node of Array.from(root.querySelectorAll("[data-testid='consent-banner'], [id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='privacy' i], [class*='privacy' i], [id*='onetrust' i], [class*='onetrust' i], #shopify-pc__banner, [role='dialog'], [aria-modal='true']"))) {
+        if (!found.includes(node)) found.push(node);
       }
     }
+    return found;
   };
+  const record = (label) => {
+    state.__cpConsentDismissals.push(label);
+    if (typeof state.__cpRecordConsent === "function") state.__cpRecordConsent(label);
+  };
+  const dismissDoc = (doc, frameConsent) => {
+    for (const container of containersIn(doc)) {
+      if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
+      const marker = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "") + " " + (container.textContent || "")).slice(0, 400);
+      const dialogOnly = container.matches && container.matches("[role='dialog'], [aria-modal='true']");
+      if (dialogOnly && !consentHint.test(marker) && !frameConsent) continue;
+      if (!containerVisible(container)) continue;
+      const button = pick(container, true);
+      if (!button) continue;
+      const label = labelOf(button) || "consent";
+      if (settings.test(label) && !reject.test(label) && !accept.test(label) && !close.test(label)) {
+        state.__cpConsentAttempts += 1;
+        button.click();
+        return "";
+      }
+      if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
+      state.__cpConsentAttempts += 1;
+      button.click();
+      record(label);
+      state.__cpConsentDone = true;
+      return label;
+    }
+    if (frameConsent) {
+      const buttons = Array.from(doc.querySelectorAll("button, [role='button'], a")).filter((node) => visible(node));
+      const match = (pattern) => buttons.find((node) => pattern.test(labelOf(node)));
+      const button = match(reject) || match(close) || match(accept);
+      if (!button) return "";
+      const label = labelOf(button) || "consent";
+      state.__cpConsentAttempts += 1;
+      button.click();
+      record(label);
+      state.__cpConsentDone = true;
+      return label;
+    }
+    return "";
+  };
+  if (state.__cpConsentDone) return "";
+  if (state.__cpConsentAttempts >= 3) return "";
+  const main = dismissDoc(document, false);
+  if (main) return main;
+  for (const iframe of Array.from(document.querySelectorAll("iframe"))) {
+    const hint = ((iframe.title || "") + " " + (iframe.id || "") + " " + (iframe.className || "") + " " + (iframe.getAttribute("src") || "") + " " + (iframe.getAttribute("data-testid") || "")).slice(0, 300);
+    if (!consentHint.test(hint) && iframe.getAttribute("data-testid") !== "consent-frame") continue;
+    let doc = null;
+    try { doc = iframe.contentDocument; } catch (err) { doc = null; }
+    if (!doc) continue;
+    const fromFrame = dismissDoc(doc, true);
+    if (fromFrame) return fromFrame;
+  }
+  return "";
+})()`;
+
+const CONSENT_OBSERVER = `(() => {
+  const state = window;
+  if (state.__cpConsentWatch) return;
+  state.__cpConsentWatch = true;
+  const started = Date.now();
+  let timer = 0;
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = 0;
+    if (state.__cpConsentObserver) state.__cpConsentObserver.disconnect();
+  };
+  const tick = () => {
+    if (state.__cpConsentDone || Date.now() - started > 10000 || state.__cpConsentAttempts >= 3) {
+      stop();
+      return;
+    }
+    ${CONSENT_DISMISS};
+    if (state.__cpConsentDone) stop();
+  };
+  let debounce = 0;
   const observer = new MutationObserver(() => {
-    watchShadows();
-    dismiss();
+    if (debounce) return;
+    debounce = setTimeout(() => {
+      debounce = 0;
+      tick();
+    }, 200);
   });
+  state.__cpConsentObserver = observer;
   const start = () => {
     observer.observe(document.documentElement || document, { childList: true, subtree: true });
-    watchShadows();
-    dismiss();
+    tick();
   };
-  if (document.documentElement) start();
-  else document.addEventListener("DOMContentLoaded", start, { once: true });
-  setInterval(() => {
-    watchShadows();
-    dismiss();
-  }, 250);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
+  timer = setInterval(tick, 500);
+  setTimeout(stop, 10000);
 })();`;
+
+function cleanLabel(label: string): string {
+  return label.replace(/\s+/g, " ").trim();
+}
+
+function looksLikeRegexSource(label: string): boolean {
+  return /reject optional\|reject all|accept all\|accept|\^\(close|\\s\+/i.test(label);
+}
+
+function rememberDismissal(page: Page, label: string): void {
+  const clean = cleanLabel(label);
+  if (!clean || looksLikeRegexSource(clean)) return;
+  const list = dismissalLog.get(page) ?? [];
+  if (list.includes(clean)) return;
+  if ((scanDismissals.get(page) ?? 0) >= 8) return;
+  list.push(clean);
+  dismissalLog.set(page, list);
+  scanDismissals.set(page, (scanDismissals.get(page) ?? 0) + 1);
+}
+
+export async function takeConsentDismissals(page: Page): Promise<string[]> {
+  const list = [...(dismissalLog.get(page) ?? [])];
+  dismissalLog.set(page, []);
+  if (page.isClosed()) return list;
+  const fromPage = await page.mainFrame()
+    .evaluate(() => {
+      const state = window as unknown as { __cpConsentDismissals?: string[] };
+      const found = state.__cpConsentDismissals ?? [];
+      state.__cpConsentDismissals = [];
+      return found;
+    })
+    .catch(() => [] as string[]);
+  for (const label of fromPage) {
+    const clean = cleanLabel(label);
+    if (clean && !looksLikeRegexSource(clean) && !list.includes(clean)) list.push(clean);
+  }
+  return list;
+}
 
 const observerInstalled = new WeakSet<Page>();
 
@@ -120,15 +205,11 @@ export async function installConsentObserver(page: Page): Promise<void> {
   if (!observerInstalled.has(page)) {
     observerInstalled.add(page);
     await page.exposeFunction("__cpRecordConsent", (label: string) => {
-      rememberDismissal(page, String(label || "consent"));
+      rememberDismissal(page, String(label || ""));
     });
-    await page.addInitScript(CONSENT_OBSERVER);
   }
-  if (!page.isClosed()) {
-    for (const frame of page.frames()) {
-      await frame.evaluate(CONSENT_OBSERVER).catch(() => undefined);
-    }
-  }
+  if (page.isClosed()) return;
+  await page.mainFrame().evaluate(CONSENT_OBSERVER).catch(() => undefined);
 }
 
 async function withDismissalLock<T>(page: Page, work: () => Promise<T>): Promise<T> {
@@ -149,97 +230,29 @@ async function withDismissalLock<T>(page: Page, work: () => Promise<T>): Promise
   }
 }
 
-async function clickSelector(frame: Frame, selectors: string[]): Promise<string | undefined> {
-  for (const selector of selectors) {
-    const button = frame.locator(selector).first();
-    if (!(await button.isVisible().catch(() => false))) continue;
-    const clicked = await button.click({ timeout: 800 }).then(() => true).catch(() => false);
-    if (clicked) return selector;
-  }
-  return undefined;
-}
-
-async function clickByText(frame: Frame, pattern: RegExp): Promise<string | undefined> {
-  const button = frame.getByRole("button", { name: pattern }).first();
-  if (await button.isVisible().catch(() => false)) {
-    const clicked = await button.click({ timeout: 800 }).then(() => true).catch(() => false);
-    if (clicked) return pattern.source;
-  }
-  const fallback = frame.locator("button, [role='button'], a").filter({ hasText: pattern }).first();
-  if (await fallback.isVisible().catch(() => false)) {
-    const clicked = await fallback.click({ timeout: 800 }).then(() => true).catch(() => false);
-    if (clicked) return pattern.source;
-  }
-  return undefined;
-}
-
-async function clickShadowText(frame: Frame, pattern: RegExp): Promise<string | undefined> {
-  const label = await frame
-    .evaluate((source) => {
-      const re = new RegExp(source, "i");
-      const roots: Array<Document | ShadowRoot> = [document];
-      const visit = (root: Document | ShadowRoot) => {
-        for (const el of Array.from(root.querySelectorAll("*"))) {
-          if (el.shadowRoot) {
-            roots.push(el.shadowRoot);
-            visit(el.shadowRoot);
-          }
-        }
-      };
-      visit(document);
-      for (const root of roots) {
-        for (const node of Array.from(root.querySelectorAll("button, [role='button'], a"))) {
-          const el = node as HTMLElement;
-          const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`.replace(/\s+/g, " ").trim();
-          if (!re.test(text)) continue;
-          const rect = el.getBoundingClientRect();
-          if (rect.width < 2 || rect.height < 2) continue;
-          el.click();
-          return text;
-        }
-      }
-      return "";
-    }, pattern.source)
-    .catch(() => "");
-  return label || undefined;
-}
-
-async function dismissInFrame(frame: Frame): Promise<string | undefined> {
-  return (
-    (await clickSelector(frame, REJECT_SELECTORS)) ??
-    (await clickByText(frame, REJECT_TEXT)) ??
-    (await clickShadowText(frame, REJECT_TEXT)) ??
-    (await clickSelector(frame, CLOSE_SELECTORS)) ??
-    (await clickByText(frame, CLOSE_TEXT)) ??
-    (await clickShadowText(frame, CLOSE_TEXT)) ??
-    (await clickSelector(frame, ACCEPT_SELECTORS)) ??
-    (await clickByText(frame, ACCEPT_TEXT)) ??
-    (await clickShadowText(frame, ACCEPT_TEXT))
-  );
-}
-
 export async function dismissConsent(page: Page): Promise<string | undefined> {
   return withDismissalLock(page, async () => {
     if (page.isClosed()) return undefined;
-    const frames = page.frames();
-    for (const frame of frames) {
-      const dismissed = await dismissInFrame(frame);
-      if (dismissed) {
-        rememberDismissal(page, dismissed);
-        return dismissed;
-      }
-    }
-    return undefined;
+    if ((scanDismissals.get(page) ?? 0) >= 8) return undefined;
+    const label = String((await page.mainFrame().evaluate(CONSENT_DISMISS).catch(() => "")) || "");
+    if (!label) return undefined;
+    rememberDismissal(page, label);
+    return label;
   });
 }
 
 export async function startConsentWatcher(page: Page): Promise<() => void> {
-  const install = () => {
-    void installConsentObserver(page).catch(() => undefined);
+  const install = (frame: Frame) => {
+    if (frame !== page.mainFrame()) return;
+    void frame.evaluate(CONSENT_OBSERVER).catch(() => undefined);
   };
   await installConsentObserver(page);
   page.on("framenavigated", install);
   return () => {
     page.off("framenavigated", install);
   };
+}
+
+export function isScannerInjectedError(text: string): boolean {
+  return /Blocked script execution in ['"]about:blank|__cpRecordConsent|__cpConsent/i.test(text);
 }

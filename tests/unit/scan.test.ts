@@ -11,7 +11,8 @@ import { pickShopifyProduct, pickWooProduct } from "../../src/scan/products.js";
 import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
 import { overallScanStatus, scanOutcomeNote, shapeScanReport } from "../../src/scan/runner.js";
 import type { QuickScanReport, ScanIssue } from "../../src/scan/types.js";
-import { ROBOTS_CART_STOP_MESSAGE } from "../../src/scan/ua.js";
+import { ROBOTS_CART_STOP_MESSAGE, SCAN_PLATFORM_LIMIT_MS, SCAN_SLOT_WAIT_MS, SCAN_TOTAL_BUDGET_MS } from "../../src/scan/ua.js";
+import { isScannerInjectedError } from "../../src/scan/consent.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
 
 describe("platform detection", () => {
@@ -309,6 +310,27 @@ describe("scan outcome notes and navigation retry", () => {
       }),
     ).toBe("Reached checkout page, stopped before submit.");
     expect(isAbortedNavigation(new Error("page.goto: net::ERR_ABORTED"))).toBe(true);
+  });
+});
+
+describe("scan budget and injected errors", () => {
+  it("keeps queue wait plus scan budget inside the platform limit", () => {
+    expect(SCAN_SLOT_WAIT_MS + SCAN_TOTAL_BUDGET_MS).toBeLessThanOrEqual(SCAN_PLATFORM_LIMIT_MS - 5_000);
+  });
+
+  it("does not treat injected about:blank sandbox errors as store failures", () => {
+    expect(isScannerInjectedError("Blocked script execution in 'about:blank' because the document's frame is sandboxed")).toBe(true);
+    const issues = networkIssues(
+      "open_store",
+      "desktop",
+      ["Blocked script execution in 'about:blank' because the document's frame is sandboxed and 'allow-scripts' is not set."],
+      [],
+      [],
+      1000,
+      6000,
+      "www.brooklinen.com",
+    );
+    expect(issues.some((issue) => issue.check === "js_error")).toBe(false);
   });
 });
 

@@ -51,6 +51,11 @@ export function productPage(failQuery: string): string {
   const consentLate = /\bconsent_late\b/.test(failQuery);
   const consentShadow = /\bconsent_shadow\b/.test(failQuery);
   const consentFrame = /\bconsent_frame\b/.test(failQuery);
+  const consentLoop = /\bconsent_loop\b/.test(failQuery);
+  const consentPreferReject = /\bconsent_prefer_reject\b/.test(failQuery);
+  const genericClose = /\bgeneric_close\b/.test(failQuery);
+  const slowStore = /\bslow_store\b/.test(failQuery);
+  const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
   const variantFields = gymsharkSizes
     ? `<fieldset class="size-options" aria-label="Size">
             <legend>Select a size</legend>
@@ -101,8 +106,12 @@ export function productPage(failQuery: string): string {
       </div>
     </section>
     ${consentOverlay ? `<div data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;padding:24px"><div style="background:#fff;padding:16px;max-width:420px"><p>We use cookies.</p><button type="button" id="consent-reject">Reject all</button> <button type="button" id="consent-accept">Accept all</button></div></div>` : ""}
+    ${consentPreferReject ? `<div id="onetrust-banner-sdk" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button> <button type="button" id="onetrust-reject-all-handler">Reject All</button> <button type="button" id="onetrust-pc-btn-handler">Cookies Settings</button></div>` : ""}
+    ${consentLoop ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-loop">Accept All Cookies</button></div>` : ""}
+    ${genericClose ? `<button type="button" id="newsletter-close" style="position:fixed;top:8px;right:8px;z-index:40">Close</button>` : ""}
     ${consentFrame ? `<iframe data-testid="consent-frame" title="Cookie consent" srcdoc="<button type='button' id='frame-reject' onclick='parent.document.querySelector(&quot;[data-testid=consent-frame]&quot;).remove()'>Reject Optional</button>" style="position:fixed;inset:0;width:100%;height:100%;border:0;z-index:60;background:rgba(0,0,0,.45)"></iframe>` : ""}
     ${consentShadow ? `<div id="consent-shadow-host" data-testid="consent-shadow"></div>` : ""}
+    ${sandboxFrame ? `<iframe sandbox src="about:blank" title="pixel sandbox" style="width:1px;height:1px;border:0"></iframe>` : ""}
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
@@ -132,6 +141,60 @@ export function productPage(failQuery: string): string {
         const root = host.attachShadow({ mode: 'open' });
         root.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:24px"><button type="button" id="shadow-reject">Reject Optional</button></div>';
         root.getElementById('shadow-reject').addEventListener('click', () => host.remove());
+      }
+      if (/\\bconsent_prefer_reject\\b/.test(fail)) {
+        const banner = document.querySelector('[data-testid="consent-banner"]');
+        const dismiss = () => banner && banner.remove();
+        document.getElementById('onetrust-accept-btn-handler')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept All Cookies' }) });
+          dismiss();
+        });
+        document.getElementById('onetrust-reject-all-handler')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Reject All' }) });
+          dismiss();
+        });
+      }
+      if (/\\bconsent_loop\\b/.test(fail)) {
+        const banner = document.querySelector('[data-testid="consent-banner"]');
+        document.getElementById('consent-accept-loop')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept All Cookies' }) });
+          if (banner) banner.style.pointerEvents = 'none';
+        });
+      }
+      if (/\\bgeneric_close\\b/.test(fail)) {
+        document.getElementById('newsletter-close')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Close' }) });
+        });
+      }
+      if (/\\bslow_store\\b/.test(fail)) {
+        const showLateBanner = () => {
+          if (document.querySelector('[data-testid="consent-banner"]') || document.body.dataset.consentDismissed === '1') return;
+          const banner = document.createElement('div');
+          banner.dataset.testid = 'consent-banner';
+          banner.id = 'cookie-banner';
+          banner.className = 'cookie-banner';
+          banner.setAttribute('role', 'dialog');
+          banner.setAttribute('aria-label', 'Cookie consent');
+          banner.style.cssText = 'position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px';
+          banner.innerHTML = '<p>Optional cookies</p><button type="button" id="consent-reject-optional">Reject Optional</button> <button type="button" id="consent-accept-late">Accept All Cookies</button>';
+          document.body.appendChild(banner);
+          document.getElementById('consent-reject-optional').addEventListener('click', () => {
+            document.body.dataset.consentDismissed = '1';
+            banner.remove();
+          });
+          document.getElementById('consent-accept-late').addEventListener('click', () => {
+            document.body.dataset.consentDismissed = '1';
+            banner.remove();
+          });
+        };
+        setTimeout(showLateBanner, 900);
+        setInterval(() => {
+          const noise = document.createElement('div');
+          noise.className = 'mutation-noise';
+          noise.textContent = String(Date.now());
+          document.body.appendChild(noise);
+          if (document.querySelectorAll('.mutation-noise').length > 30) document.querySelector('.mutation-noise')?.remove();
+        }, 40);
       }
       if (/\\bconsent_late\\b/.test(fail)) {
         const showLateBanner = () => {
@@ -198,7 +261,53 @@ export function productPage(failQuery: string): string {
 
 export function cartPage(failQuery: string): string {
   const holdLoad = /\bcart_hold_load\b/.test(failQuery);
+  const dawnCart = /\bcart_dawn\b/.test(failQuery);
+  const customCart = /\bcart_custom\b/.test(failQuery);
+  const cartJsOnly = /\bcart_js_only\b/.test(failQuery);
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
+  if (dawnCart) {
+    return layout(
+      "Cart",
+      `<section style="padding: 28px 0 48px">
+        <h1>Your cart</h1>
+        <form action="/cart" id="cart">
+          <cart-items>
+            <div class="cart-item" id="CartItem-1" data-cart-item>
+              <a href="/products/aurora-mug">Aurora Ceramic Mug</a>
+              <label>Quantity <input name="updates[]" value="1" /></label>
+              <button type="button">Remove</button>
+            </div>
+          </cart-items>
+          <p><a class="btn" href="/checkout${q}" data-testid="checkout-button">Checkout</a></p>
+        </form>
+      </section>`,
+    );
+  }
+  if (customCart) {
+    return layout(
+      "Cart",
+      `<section style="padding: 28px 0 48px">
+        <h1>Your cart</h1>
+        <div class="cart__items">
+          <div class="line-item" data-cart-item>
+            <strong>Aurora Ceramic Mug</strong> · qty 1
+            <button type="button">Remove</button>
+          </div>
+        </div>
+        <p><a class="btn" href="/checkout${q}" data-testid="checkout-button">Checkout</a></p>
+      </section>`,
+    );
+  }
+  if (cartJsOnly) {
+    return layout(
+      "Cart",
+      `<section style="padding: 28px 0 48px">
+        <h1>Your cart</h1>
+        <p>Review your bag before checkout.</p>
+        <p><a class="btn" href="/checkout${q}" data-testid="checkout-button">Checkout</a></p>
+      </section>`,
+    );
+  }
   return layout(
     "Cart",
     `<section style="padding: 28px 0 48px">
