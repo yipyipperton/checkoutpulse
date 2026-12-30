@@ -460,7 +460,6 @@ export async function gotoWithAbortRetry(page: Page, url: string, timeoutMs: num
 
 async function clickControl(page: Page, button: ReturnType<Page["locator"]>): Promise<void> {
   await dismissConsent(page);
-  await dismissConsent(page);
   await button.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
   try {
     await button.click({ timeout: 1500 });
@@ -606,7 +605,6 @@ async function waitForAddEvidence(page: Page, platform: ScanPlatform, beforeCoun
 
 export async function clickAddToCart(page: Page, platform: ScanPlatform): Promise<void> {
   watchCartAddResponses(page);
-  await dismissConsent(page);
   await dismissConsent(page);
   const title = await page.locator("h1").first().innerText({ timeout: 400 }).catch(() => "");
   if (title) productTitles.set(page, title);
