@@ -182,6 +182,12 @@ export async function handleFixture(
     return;
   }
 
+  if (url.pathname === "/cart-hold.js" && method === "GET") {
+    await new Promise((resolve) => setTimeout(resolve, 9000));
+    send(res, 200, "window.__cartHold = true;", "text/javascript; charset=utf-8", sid);
+    return;
+  }
+
   if (url.pathname === "/checkout" && method === "GET") {
     send(
       res,

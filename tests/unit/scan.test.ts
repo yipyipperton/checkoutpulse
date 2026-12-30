@@ -67,6 +67,19 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 204", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://cdn.yofi.ai/pixel 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://api.segment.io/v1/t 200", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("404 https://cdn.attn.tv/tag.js", "www.brooklinen.com")).toBe(true);
+    const pixel = networkIssues(
+      "open_store",
+      "desktop",
+      ["TypeError: pixel (https://www.gymshark.com/web-pixels/sandbox/wpm.js)"],
+      [],
+      [],
+      1000,
+      6000,
+      "www.gymshark.com",
+    );
+    expect(pixel.some((issue) => issue.severity === "error")).toBe(false);
+    expect(pixel.some((issue) => issue.check === "js_error" || issue.check === "third_party_noise")).toBe(true);
     const split = partitionNetworkEvidence(
       ["500 https://www.allbirds.com/cart.js", "403 https://shop.app/checkouts"],
       "www.allbirds.com",
@@ -235,7 +248,6 @@ describe("scan outcome notes and navigation retry", () => {
       scanOutcomeNote({
         steps: [{ id: "add_to_cart", name: "Add to cart", status: "failed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] }],
         checkoutReached: false,
-        stopped: false,
       }),
     ).toBe("Problem found at add-to-cart.");
     expect(
@@ -245,19 +257,57 @@ describe("scan outcome notes and navigation retry", () => {
           { id: "open_cart", name: "Open cart", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
         ],
         checkoutReached: false,
-        stopped: true,
       }),
     ).toBe(ROBOTS_CART_STOP_MESSAGE);
     expect(
       scanOutcomeNote({
         steps: [
-          { id: "add_to_cart", name: "Add to cart", status: "failed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
-          { id: "open_cart", name: "Open cart", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "add_to_cart", name: "Add to cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_checkout", name: "Opening checkout", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
         ],
         checkoutReached: false,
-        stopped: true,
       }),
-    ).toBe("Problem found at add-to-cart.");
+    ).toMatch(/Stopped at checkout/);
+    expect(
+      scanOutcomeNote({
+        steps: [
+          { id: "add_to_cart", name: "Add to cart", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+          { id: "open_cart", name: "Open cart", status: "inconclusive", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+        ],
+        checkoutReached: false,
+      }),
+    ).toBe("The cart step did not finish.");
+    expect(
+      scanOutcomeNote({
+        steps: [],
+        checkoutReached: true,
+        viewports: [
+          {
+            viewport: "desktop",
+            width: 1280,
+            height: 800,
+            status: "passed",
+            checkoutReached: true,
+            issues: [],
+            steps: [
+              { id: "open_checkout", name: "Opening checkout", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+          {
+            viewport: "mobile",
+            width: 390,
+            height: 844,
+            status: "inconclusive",
+            checkoutReached: false,
+            issues: [],
+            steps: [
+              { id: "open_checkout", name: "Opening checkout", status: "inconclusive", durationMs: 0, error: "This step never started because the scan ran out of time.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+        ],
+      }),
+    ).toBe("Reached checkout page, stopped before submit.");
     expect(isAbortedNavigation(new Error("page.goto: net::ERR_ABORTED"))).toBe(true);
   });
 });

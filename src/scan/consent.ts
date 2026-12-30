@@ -1,20 +1,16 @@
-import type { Page } from "playwright-core";
+import type { Frame, Page } from "playwright-core";
+
+const REJECT_TEXT = /reject optional|reject all|decline|necessary only|only necessary/i;
+const CLOSE_TEXT = /^(close|dismiss)$/i;
+const ACCEPT_TEXT = /accept all|accept|got it|allow all|i agree/i;
 
 const REJECT_SELECTORS = [
   "#onetrust-reject-all-handler",
   "#CybotCookiebotDialogBodyButtonDecline",
   "#didomi-notice-disagree-button",
-  "button:has-text('Reject all')",
-  "button:has-text('Necessary only')",
-  "button:has-text('Only necessary')",
 ];
 
-const CLOSE_SELECTORS = [
-  "#onetrust-close-btn-container button",
-  "#CybotCookiebotDialogBodyButtonDecline",
-  "[aria-label*='cookie' i] button[aria-label*='close' i]",
-  "[role='dialog'][aria-label*='cookie' i] button[aria-label*='close' i]",
-];
+const CLOSE_SELECTORS = ["#onetrust-close-btn-container button", "button[aria-label*='close' i]"];
 
 const ACCEPT_SELECTORS = [
   "#onetrust-accept-btn-handler",
@@ -22,29 +18,82 @@ const ACCEPT_SELECTORS = [
   "#shopify-pc__banner__btn-accept",
   "#didomi-notice-agree-button",
   "#truste-consent-button",
-  "button:has-text('Accept all')",
-  "button:has-text('Allow all')",
-  "button:has-text('Accept cookies')",
-  "button:has-text('I agree')",
 ];
 
-async function clickFirst(page: Page, selectors: string[]): Promise<string | undefined> {
+async function clickSelector(frame: Frame, selectors: string[]): Promise<string | undefined> {
   for (const selector of selectors) {
-    const button = page.locator(selector).first();
+    const button = frame.locator(selector).first();
     if (!(await button.isVisible().catch(() => false))) continue;
-    await button.click({ timeout: 800 }).catch(() => undefined);
-    return selector;
+    const clicked = await button.click({ timeout: 800 }).then(() => true).catch(() => false);
+    if (clicked) return selector;
   }
   return undefined;
 }
 
+async function clickByText(frame: Frame, pattern: RegExp): Promise<string | undefined> {
+  const button = frame.getByRole("button", { name: pattern }).first();
+  if (await button.isVisible().catch(() => false)) {
+    const clicked = await button.click({ timeout: 800 }).then(() => true).catch(() => false);
+    if (clicked) return pattern.source;
+  }
+  const fallback = frame.locator("button, [role='button'], a").filter({ hasText: pattern }).first();
+  if (await fallback.isVisible().catch(() => false)) {
+    const clicked = await fallback.click({ timeout: 800 }).then(() => true).catch(() => false);
+    if (clicked) return pattern.source;
+  }
+  return undefined;
+}
+
+async function clickShadowText(frame: Frame, pattern: RegExp): Promise<string | undefined> {
+  const label = await frame
+    .evaluate((source) => {
+      const re = new RegExp(source, "i");
+      const roots: Array<Document | ShadowRoot> = [document];
+      const visit = (root: Document | ShadowRoot) => {
+        for (const el of Array.from(root.querySelectorAll("*"))) {
+          if (el.shadowRoot) {
+            roots.push(el.shadowRoot);
+            visit(el.shadowRoot);
+          }
+        }
+      };
+      visit(document);
+      for (const root of roots) {
+        for (const node of Array.from(root.querySelectorAll("button, [role='button'], a"))) {
+          const el = node as HTMLElement;
+          const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`.replace(/\s+/g, " ").trim();
+          if (!re.test(text)) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) continue;
+          el.click();
+          return text;
+        }
+      }
+      return "";
+    }, pattern.source)
+    .catch(() => "");
+  return label || undefined;
+}
+
+async function dismissInFrame(frame: Frame): Promise<string | undefined> {
+  return (
+    (await clickSelector(frame, REJECT_SELECTORS)) ??
+    (await clickByText(frame, REJECT_TEXT)) ??
+    (await clickShadowText(frame, REJECT_TEXT)) ??
+    (await clickSelector(frame, CLOSE_SELECTORS)) ??
+    (await clickByText(frame, CLOSE_TEXT)) ??
+    (await clickShadowText(frame, CLOSE_TEXT)) ??
+    (await clickSelector(frame, ACCEPT_SELECTORS)) ??
+    (await clickByText(frame, ACCEPT_TEXT)) ??
+    (await clickShadowText(frame, ACCEPT_TEXT))
+  );
+}
+
 export async function dismissConsent(page: Page): Promise<string | undefined> {
-  const banner = page
-    .locator(
-      "#onetrust-banner-sdk, #onetrust-consent-sdk, #CybotCookiebotDialog, #shopify-pc__banner, #didomi-notice, #truste-consent-track, [data-testid='consent-banner'], [role='dialog'][aria-label*='cookie' i]",
-    )
-    .first();
-  const visible = await banner.isVisible().catch(() => false);
-  if (!visible) return undefined;
-  return (await clickFirst(page, REJECT_SELECTORS)) ?? (await clickFirst(page, CLOSE_SELECTORS)) ?? (await clickFirst(page, ACCEPT_SELECTORS));
+  const frames = page.frames();
+  for (const frame of frames) {
+    const dismissed = await dismissInFrame(frame);
+    if (dismissed) return dismissed;
+  }
+  return undefined;
 }

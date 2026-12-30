@@ -34,20 +34,24 @@ async function addToCartEnabled(page: Page): Promise<boolean> {
 async function pickSizeOption(page: Page): Promise<boolean> {
   const picked = await page
     .evaluate(() => {
-      const soldOut = /sold out|unavailable|out of stock|disabled/i;
-      const sizeName = /^(xxs|xs|s|m|l|xl|xxl|xxxl|\d{1,2}(\.\d)?)$/i;
+      const soldOut = /sold out|unavailable|out of stock|out-of-stock|disabled/i;
+      const sizeName = /^(xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|4xl|\d{1,2}(\.\d)?)$/i;
       const nodes = Array.from(
         document.querySelectorAll(
-          "button, [role='radio'], [role='option'], label, input[type='radio'], [data-option], [data-testid*='size' i], [data-test*='size' i]",
+          "label, button, [role='radio'], [role='option'], [data-option], [data-testid*='size' i], [data-test*='size' i], input[type='radio']",
         ),
       );
       for (const node of nodes) {
         const el = node as HTMLElement;
-        const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""} ${el.getAttribute("value") ?? ""}`.trim();
+        if (el.tagName === "INPUT") continue;
+        const text = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""} ${el.getAttribute("value") ?? ""}`.replace(/\s+/g, " ").trim();
+        const className = `${el.className ?? ""} ${el.parentElement?.className ?? ""}`;
         const inSizeGroup = Boolean(el.closest("fieldset, [data-option*='size' i], [aria-label*='size' i], [class*='size' i]"));
-        if (!inSizeGroup && !sizeName.test(text.split(/\s+/)[0] ?? "")) continue;
-        if (soldOut.test(text) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
-        if (el.offsetParent === null && el.tagName !== "INPUT") continue;
+        const sizeToken = text.split(/\s+/)[0] ?? "";
+        if (!inSizeGroup && !sizeName.test(sizeToken)) continue;
+        if (!sizeName.test(sizeToken) && !/size/i.test(el.getAttribute("data-testid") ?? "")) continue;
+        if (soldOut.test(text) || soldOut.test(className) || (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true") continue;
+        if (el.offsetParent === null) continue;
         el.click();
         return true;
       }
@@ -72,8 +76,11 @@ export async function variantLooksSelected(page: Page): Promise<boolean> {
         if (document.querySelector("[data-size], fieldset.size-options, [aria-label*='size' i]")) return false;
       }
       if (document.querySelector("[aria-pressed='true'], [aria-checked='true'], input[type='radio']:checked")) return true;
+      if (document.querySelector("label[class*='selected' i], label[class*='active' i], [data-testid*='size' i][aria-checked='true']")) return true;
       if (/[?&]variant=\d+/.test(location.search)) return true;
-      const needsSize = /select a size/i.test(document.body?.innerText ?? "");
+      const addReady = add && !/select a size/i.test(addText) && !(add as HTMLButtonElement).disabled;
+      if (addReady && document.querySelector("fieldset input[type='radio']:checked, fieldset label[aria-checked='true']")) return true;
+      const needsSize = /select a size|please select a size/i.test(document.body?.innerText ?? "");
       return !needsSize;
     })
     .catch(() => false);
@@ -394,6 +401,22 @@ export async function cartDrawerVisible(page: Page): Promise<boolean> {
   return drawer.first().isVisible().catch(() => false);
 }
 
+export async function cartDomHasItems(page: Page): Promise<boolean> {
+  return page
+    .evaluate(() => {
+      const text = document.body?.innerText ?? "";
+      if (/your cart is empty|cart is empty/i.test(text) && !document.querySelector("[data-testid='cart-line'], .cart-item, .cart__item")) {
+        return false;
+      }
+      const lines = document.querySelectorAll(
+        "[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item], cart-items .cart-item",
+      );
+      if (lines.length > 0) return true;
+      return /\/cart|\/bag|\/basket/i.test(location.pathname) && /qty|quantity|remove/i.test(text) && !/cart is empty/i.test(text);
+    })
+    .catch(() => false);
+}
+
 export async function openCart(
   page: Page,
   origin: string,
@@ -402,20 +425,25 @@ export async function openCart(
 ): Promise<void> {
   if (platform === "fixture") {
     if (!/\/cart/.test(page.url())) {
-      await gotoWithAbortRetry(page, withSearch("/cart", page), 8000);
+      const navigation = gotoWithAbortRetry(page, withSearch("/cart", page), 8000).catch(() => undefined);
+      const visible = page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 8000 }).catch(() => undefined);
+      await Promise.race([navigation, visible]);
     }
-    await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
+    const lineVisible = await page.getByTestId("cart-line").waitFor({ state: "attached", timeout: 10_000 }).then(() => true).catch(() => false);
+    if (!lineVisible) await page.getByTestId("cart-root").waitFor({ state: "visible", timeout: 4000 });
     const fixtureCount = await fixtureCartCount(page);
-    if (!fixtureCount) throw new Error("Add to cart failed: the cart stayed empty.");
+    if (!fixtureCount && !lineVisible) throw new Error("Add to cart failed: the cart stayed empty.");
     return;
   }
 
+  let confirmedCount: number | undefined;
   if (platform === "shopify" && options.cartJsAllowed !== false) {
-    const count = await shopifyCartItemCount(page, origin);
-    if (count !== undefined && count > 0) return;
+    confirmedCount = await shopifyCartItemCount(page, origin);
   }
 
-  if (await cartDrawerVisible(page)) return;
+  if ((await cartDrawerVisible(page)) && (await cartDomHasItems(page) || (confirmedCount !== undefined && confirmedCount > 0))) {
+    return;
+  }
 
   if (options.cartPageAllowed === false) {
     const count = await cartCount(page);
@@ -428,10 +456,25 @@ export async function openCart(
     if (link) await link.click({ timeout: 2500 }).catch(() => undefined);
     if (await cartDrawerVisible(page)) return;
     if (!/\/cart|\/bag|\/basket/i.test(page.url())) {
-      await gotoWithAbortRetry(page, new URL("/cart", origin).toString(), 8000);
+      const cartUrl = new URL("/cart", origin).toString();
+      const navigation = gotoWithAbortRetry(page, cartUrl, 8000).then(() => "navigated" as const).catch(() => "timeout" as const);
+      const itemsVisible = page
+        .waitForFunction(
+          () =>
+            document.querySelectorAll("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item, [data-cart-item]").length > 0,
+          undefined,
+          { timeout: 8000 },
+        )
+        .then(() => "items" as const)
+        .catch(() => "timeout" as const);
+      await Promise.race([navigation, itemsVisible]);
     }
   }
-  await page.waitForLoadState("domcontentloaded");
+  if (await cartDomHasItems(page)) return;
+  await page.waitForLoadState("domcontentloaded", { timeout: 1500 }).catch(() => undefined);
+  if (await cartDomHasItems(page)) return;
+  if (confirmedCount !== undefined && confirmedCount > 0) return;
+  throw new Error(inconclusiveMessage("The cart page did not show line items."));
 }
 
 export async function openCheckout(page: Page, origin: string, platform: ScanPlatform): Promise<void> {

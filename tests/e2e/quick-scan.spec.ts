@@ -23,6 +23,8 @@ test("healthy fixture quick scan reaches checkout and stops before submit", asyn
   expect(checkout?.url ?? "").toMatch(/\/checkout/);
   expect(checkout?.url ?? "").not.toMatch(/confirmation/);
   expect(report.viewports[0]?.steps.some((step) => /pay|submit|confirmation/i.test(step.id))).toBe(false);
+  expect(report.notes[0]).toBe("Reached checkout page, stopped before submit.");
+  expect(report.notes.some((note) => /Overhead outside recorded steps/i.test(note))).toBe(true);
 });
 
 test("detects a broken add to cart on the fixture store", async () => {
@@ -145,10 +147,12 @@ test("returns a partial report before a short deadline on a slow fixture", async
   expect(report.durationMs).toBeLessThan(15_000);
   expect(report.checkoutReached).toBe(false);
   expect(["partial", "inconclusive"]).toContain(report.status);
-  expect(report.notes.some((note) => /partial report|time budget|ran out of time/i.test(note))).toBe(true);
-  expect(report.viewports[0]?.steps.some((step) => step.status === "inconclusive" || /ran out of time/i.test(step.error ?? ""))).toBe(
+  expect(report.notes.some((note) => /partial report|time budget|ran out of time|never started/i.test(note))).toBe(true);
+  expect(report.viewports[0]?.steps.some((step) => step.status === "inconclusive" || /ran out of time|never started/i.test(step.error ?? ""))).toBe(
     true,
   );
+  const neverStarted = report.viewports[0]?.steps.find((step) => /never started/i.test(step.error ?? ""));
+  if (neverStarted) expect(neverStarted.durationMs).toBe(0);
 });
 
 test("clicks the visible add-to-cart button when a hidden duplicate comes first", async () => {
@@ -172,6 +176,67 @@ test("selects a size before a disabled add-to-bag button", async () => {
   expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
   expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
   expect(report.checkoutReached).toBe(true);
+});
+
+test("selects the first in-stock Gymshark-style size label", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=gymshark_sizes`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("dismisses a late Reject Optional banner", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=consent_late`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed")).toBe(true);
+  expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+});
+
+test("dismisses consent inside a shadow root and an iframe", async () => {
+  for (const mode of ["consent_shadow", "consent_frame"]) {
+    const report = await runQuickScan({
+      url: `${BASE}?fail=${mode}`,
+      allowLoopback: true,
+      viewports: ["desktop"],
+    });
+    expect(report.issues.some((issue) => issue.check === "consent_dismissed")).toBe(true);
+    expect(report.viewports[0]?.steps.find((step) => step.id === "add_to_cart")?.status).toBe("passed");
+  }
+});
+
+test("passes the cart step when line items are visible before the load event", async () => {
+  const started = Date.now();
+  const report = await runQuickScan({
+    url: `${BASE}?fail=cart_hold_load`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  expect(Date.now() - started).toBeLessThan(30_000);
+  const cart = report.viewports[0]?.steps.find((step) => step.id === "open_cart");
+  expect(cart?.status).toBe("passed");
+  expect(cart?.screenshotJpeg).toMatch(/^data:image\/jpeg/);
+});
+
+test("still starts mobile when desktop is capped", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?delay=8000`,
+    allowLoopback: true,
+    viewports: ["desktop", "mobile"],
+    totalBudgetMs: 12_000,
+  });
+
+  expect(report.viewports.find((item) => item.viewport === "mobile")?.skipped).toBeFalsy();
+  expect(report.notes.some((note) => /Overhead outside recorded steps/i.test(note))).toBe(true);
 });
 
 test("stops at the cart with an informational robots outcome after checking earlier steps", async () => {

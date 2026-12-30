@@ -25,6 +25,21 @@ const BENIGN_THIRD_PARTY = [
   /google-analytics\.com\/g\/collect/i,
   /hotjar\.io/i,
   /hotjar\.com/i,
+  /attn\.tv/i,
+  /attentivemobile\.com/i,
+  /attentive\.com/i,
+  /web-pixels/i,
+  /web_pixels/i,
+  /shopifycloud\/web-pixels/i,
+  /\/wpm@/i,
+  /googletagmanager/i,
+  /facebook\.com/i,
+  /tiktok\.com/i,
+  /pinterest\.com/i,
+  /snapchat\.com/i,
+  /ads-twitter\.com/i,
+  /clarity\.ms/i,
+  /bing\.com/i,
 ];
 
 export function hostnameOf(value: string): string | undefined {
