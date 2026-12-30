@@ -42,9 +42,22 @@ function startProgress() {
   }, 4500);
 }
 
-function stopProgress(done) {
+function stopProgress(report) {
   window.clearInterval(progressTimer);
-  if (done) setProgress(progressSteps.length);
+  if (!progress || !report) return;
+  const steps = (report.viewports || []).flatMap((viewport) => viewport.steps || []);
+  const passed = (id) => steps.some((step) => step.id === id && step.status === "passed");
+  const done = [
+    passed("open_store"),
+    passed("find_product"),
+    passed("add_to_cart"),
+    Boolean(report.checkoutReached),
+  ];
+  const items = progress.querySelectorAll("li");
+  items.forEach((item, index) => {
+    item.classList.toggle("done", Boolean(done[index]));
+    item.classList.toggle("active", !done[index] && (index === 0 || Boolean(done[index - 1])));
+  });
 }
 
 function friendlyError(message) {
@@ -173,7 +186,7 @@ if (form && urlInput && button) {
       if (!response.ok) {
         throw new Error(data.error || "The scan could not finish.");
       }
-      stopProgress(true);
+      stopProgress(data);
       if (statusEl) {
         statusEl.textContent =
           data.notes?.[0] ||
@@ -187,7 +200,7 @@ if (form && urlInput && button) {
       }
       renderReport(data);
     } catch (err) {
-      stopProgress(false);
+      stopProgress();
       if (statusEl) statusEl.textContent = "";
       if (errorEl) {
         errorEl.hidden = false;
