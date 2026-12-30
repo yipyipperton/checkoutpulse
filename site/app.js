@@ -162,7 +162,7 @@ if (form && urlInput && button) {
     }
 
     button.disabled = true;
-    if (statusEl) statusEl.textContent = "Scanning. This can take up to about 50 seconds.";
+    if (statusEl) statusEl.textContent = "Scanning. This can take up to about 110 seconds.";
     startProgress();
 
     try {

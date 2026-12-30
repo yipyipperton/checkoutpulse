@@ -96,13 +96,13 @@ export async function inspectVisitedPage(
     })
     .catch(() => [] as string[]);
 
-  for (const href of sampleLinks.filter((item) => !isAccountOrAuthLink(item)).slice(0, 3)) {
+  for (const href of sampleLinks.filter((item) => !isAccountOrAuthLink(item)).slice(0, 2)) {
     try {
       const link = new URL(href);
       if (!(await hostIsSafeForScan(link.hostname, allowLoopback))) continue;
-      let res = await page.request.fetch(href, { method: "HEAD", timeout: 1500, maxRedirects: 3 });
+      let res = await page.request.fetch(href, { method: "HEAD", timeout: 400, maxRedirects: 2 });
       if (res.status() === 405 || res.status() === 404 || res.status() === 501) {
-        res = await page.request.fetch(href, { method: "GET", timeout: 1500, maxRedirects: 3 });
+        res = await page.request.fetch(href, { method: "GET", timeout: 400, maxRedirects: 2 });
       }
       if (res.status() >= 400) {
         issues.push(
@@ -341,6 +341,7 @@ export function blockedIssue(message: string, viewport: ScanViewport | "all"): S
 }
 
 function jsErrorHasFirstPartyStack(entry: string, storeHost: string): boolean {
+  if (/web-pixels|web_pixels|shopifycloud\/web-pixels|\/wpm@|sandbox/i.test(entry)) return false;
   const urls = entry.match(/https?:\/\/[^\s)]+/gi) ?? [];
   if (urls.length === 0) return false;
   return urls.some((url) => {

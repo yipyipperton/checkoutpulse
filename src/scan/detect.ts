@@ -56,6 +56,21 @@ async function readJson(url: string, allowLoopback: boolean): Promise<unknown | 
   }
 }
 
+export async function findAlternativeProductUrl(
+  current: URL,
+  currentUrl: string,
+  allowLoopback = false,
+): Promise<string | undefined> {
+  const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
+    | { products?: ShopifyProduct[] }
+    | undefined;
+  const currentHandle = new URL(currentUrl).pathname.split("/").filter(Boolean).pop();
+  const products = (catalog?.products ?? []).filter((product) => product.handle && product.handle !== currentHandle);
+  const picked = pickShopifyProduct(products);
+  if (!picked) return undefined;
+  return new URL(`/products/${picked.handle}?variant=${picked.variantId}`, current.origin).toString();
+}
+
 export async function findProductUrl(
   page: Page,
   current: URL,
@@ -66,6 +81,7 @@ export async function findProductUrl(
   if (platform === "fixture" && onProduct) return page.url();
 
   if (platform === "shopify") {
+    if (onProduct && /\/products\//i.test(page.url())) return page.url();
     const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
       | { products?: ShopifyProduct[] }
       | undefined;
