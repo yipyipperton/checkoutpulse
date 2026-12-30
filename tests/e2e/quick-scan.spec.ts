@@ -409,6 +409,33 @@ test("marks a bot-verification cart page as blocked by store protection", async 
   expect(report.status).toBe("blocked");
 });
 
+test("passes add-to-cart when a bag drawer opens and /cart.js is missing", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=bag_drawer,no_cart_js`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+
+  const add = report.viewports[0]?.steps.find((step) => step.id === "add_to_cart");
+  expect(add?.status).toBe("passed");
+  expect(add?.error ?? "").not.toMatch(/locator\.|Call log|intercepts pointer events/i);
+  expect(report.checkoutReached).toBe(true);
+});
+
+test("closes an Explore this product popup and labels Dismiss as non-consent", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const report = await runQuickScan({
+    url: `${BASE}?fail=explore_popup`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+
+  expect(clicks.clicks).toContain("Dismiss");
+  expect(report.issues.some((issue) => issue.check === "consent_dismissed" && /non-consent popup/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(report.checkoutReached).toBe(true);
+});
+
 test("still starts mobile when desktop is capped", async () => {
   const report = await runQuickScan({
     url: `${BASE}?delay=8000`,

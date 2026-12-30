@@ -55,6 +55,8 @@ export function productPage(failQuery: string): string {
   const consentPreferReject = /\bconsent_prefer_reject\b/.test(failQuery);
   const consentEssential = /\bconsent_essential\b/.test(failQuery);
   const marketingDismiss = /\bmarketing_dismiss\b/.test(failQuery);
+  const explorePopup = /\bexplore_popup\b/.test(failQuery);
+  const bagDrawer = /\bbag_drawer\b/.test(failQuery);
   const genericClose = /\bgeneric_close\b/.test(failQuery);
   const slowStore = /\bslow_store\b/.test(failQuery);
   const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
@@ -111,6 +113,8 @@ export function productPage(failQuery: string): string {
     ${consentPreferReject ? `<div id="onetrust-banner-sdk" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button> <button type="button" id="onetrust-reject-all-handler">Reject All</button> <button type="button" id="onetrust-pc-btn-handler">Cookies Settings</button></div>` : ""}
     ${consentEssential ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-all">Accept All Cookies</button> <button type="button" id="consent-essential">Accept only essential cookies</button></div>` : ""}
     ${marketingDismiss ? `<div id="newsletter-popup" class="marketing-popup" role="dialog" aria-label="Newsletter" style="position:fixed;inset:20% 20%;background:#fff;z-index:45;padding:16px"><p>Join the list</p><button type="button" id="newsletter-dismiss">Dismiss</button></div>` : ""}
+    ${explorePopup ? `<div id="explore-popup" class="product-overlay" role="dialog" aria-label="Explore this product" style="position:fixed;inset:10%;background:#fff;z-index:46;padding:16px"><p>Explore this product</p><button type="button" id="explore-dismiss">Dismiss</button></div>` : ""}
+    ${bagDrawer ? `<div id="bag-drawer" class="bag-drawer" data-testid="bag-drawer" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:70"><div style="position:absolute;right:0;top:0;width:320px;height:100%;background:#fff;padding:16px"><p>Your bag</p><p>Aurora Ceramic Mug</p><p>Qty: 1</p><button type="button">Remove</button><button type="button" id="bag-close" aria-label="Close bag">Close</button><a href="/checkout${q}" data-testid="checkout-button">Checkout</a></div></div>` : ""}
     ${consentLoop ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-loop">Accept All Cookies</button></div>` : ""}
     ${genericClose ? `<button type="button" id="newsletter-close" style="position:fixed;top:8px;right:8px;z-index:40">Close</button>` : ""}
     ${consentFrame ? `<iframe data-testid="consent-frame" title="Cookie consent" srcdoc="<button type='button' id='frame-reject' onclick='parent.document.querySelector(&quot;[data-testid=consent-frame]&quot;).remove()'>Reject Optional</button>" style="position:fixed;inset:0;width:100%;height:100%;border:0;z-index:60;background:rgba(0,0,0,.45)"></iframe>` : ""}
@@ -175,6 +179,12 @@ export function productPage(failQuery: string): string {
         document.getElementById('consent-essential')?.addEventListener('click', () => {
           fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Accept only essential cookies' }) });
           dismiss();
+        });
+      }
+      if (/\\bexplore_popup\\b/.test(fail)) {
+        document.getElementById('explore-dismiss')?.addEventListener('click', () => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Dismiss' }) });
+          document.getElementById('explore-popup')?.remove();
         });
       }
       if (/\\bmarketing_dismiss\\b/.test(fail)) {
@@ -275,6 +285,13 @@ export function productPage(failQuery: string): string {
           return;
         }
         status.textContent = 'Added to cart.';
+        if (/\\bbag_drawer\\b/.test(fail)) {
+          const drawer = document.getElementById('bag-drawer');
+          if (drawer) drawer.hidden = false;
+          document.getElementById('add-to-cart').textContent = 'Add to bag';
+          document.getElementById('bag-close')?.addEventListener('click', () => { if (drawer) drawer.hidden = true; });
+          return;
+        }
         window.location.href = '/cart' + (fail ? '?fail=' + encodeURIComponent(fail) : '');
       });
     </script>`,

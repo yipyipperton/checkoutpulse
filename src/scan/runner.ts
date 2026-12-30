@@ -7,6 +7,7 @@ import {
   cartDrawerVisible,
   clickAddToCart,
   checkoutLooksReached,
+  closeCartDrawer,
   gotoWithAbortRetry,
   openCart,
   openCheckout,
@@ -14,9 +15,10 @@ import {
   selectVariant,
   shopifyCartItemCount,
   shopifyUiAddToCartReady,
+  variantLooksSelected,
 } from "./actions.js";
 import { AbortLog, isFailedToLoadResource } from "./abort-log.js";
-import { classifyStepError, inconclusiveMessage } from "./classify.js";
+import { classifyStepError, inconclusiveMessage, plainStepError } from "./classify.js";
 import { dismissConsent, isScannerInjectedError, startConsentWatcher, takeConsentDismissals } from "./consent.js";
 import { detectPlatform, findAlternativeProductUrl, findProductUrl } from "./detect.js";
 import { attachSsrfGuard, assertPageUrlSafe } from "./guard.js";
@@ -161,14 +163,14 @@ async function screenshotJpeg(page: Page, timings?: { screenshotMs: number }, si
         quality: 22,
         fullPage: false,
         animations: "disabled",
-        timeout: 900,
+        timeout: 1000,
         clip: { x: 0, y: 0, width: viewport.width, height: viewport.height },
       })
       .catch(() => undefined);
     const buf = await Promise.race([
       shot,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), 1100);
+        timer = setTimeout(() => resolve(undefined), 1200);
         signal?.addEventListener("abort", () => resolve(undefined), { once: true });
       }),
     ]);
@@ -239,7 +241,9 @@ function noteForSteps(steps: ScanStep[], checkoutReached: boolean): string {
   if (steps.some(storeProtectionBlocked)) return "Blocked by store protection.";
   const checkout = [...steps].reverse().find((step) => step.id === "open_checkout" && step.status !== "skipped");
   const cart = [...steps].reverse().find((step) => step.id === "open_cart" && step.status !== "skipped");
+  const variant = steps.find((step) => step.id === "select_variant" && (step.status === "failed" || step.status === "inconclusive"));
   const add = steps.find((step) => step.id === "add_to_cart" && (step.status === "failed" || step.status === "inconclusive"));
+  if (variant) return variant.status === "failed" ? "Problem found at selecting a variant." : "The variant step did not finish.";
   if (add && !checkout) return "Problem found at add-to-cart.";
   if (checkoutReached || checkout?.status === "passed") return "Reached checkout page, stopped before submit.";
   if (checkout?.status === "stopped") {
@@ -269,7 +273,12 @@ export function scanOutcomeNote(input: {
     return "Blocked by store protection.";
   }
   if (viewports.length > 0) {
-    const ranked = [...viewports].sort((a, b) => {
+    const unfinished = viewports.filter((viewport) =>
+      viewport.steps.some((step) => step.status === "failed" || step.status === "inconclusive" || step.status === "blocked"),
+    );
+    const pool = unfinished.length > 0 ? unfinished : viewports;
+    const ranked = [...pool].sort((a, b) => {
+      if (unfinished.length > 0) return stepProgress(a.steps) - stepProgress(b.steps);
       if (a.checkoutReached !== b.checkoutReached) return a.checkoutReached ? -1 : 1;
       return stepProgress(b.steps) - stepProgress(a.steps);
     });
@@ -331,10 +340,11 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
   return "passed";
 }
 
-function stepTimeout(id: ScanStepId): number {
+function stepTimeout(id: ScanStepId, viewport: ScanViewport): number {
   if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
   if (id === "open_cart") return 14_000;
   if (id === "add_to_cart") return 12_000;
+  if (id === "select_variant") return viewport === "mobile" ? 12_000 : 10_000;
   return SCAN_STEP_TIMEOUT_MS;
 }
 
@@ -431,7 +441,7 @@ async function runViewport(
     const marks = { c: capture.consoleErrors.length, h: capture.httpErrors.length, f: capture.failedRequests.length };
     let status: ScanStepStatus = "passed";
     let error: string | undefined;
-    const timeoutMs = Math.max(500, Math.min(stepTimeout(id), deadline - Date.now()));
+    const timeoutMs = Math.max(500, Math.min(stepTimeout(id, viewport), deadline - Date.now()));
     try {
       await raceDeadline(
         (async () => {
@@ -458,17 +468,25 @@ async function runViewport(
         error = botProtectionMessage();
         status = "blocked";
       } else {
-        error = err instanceof Error ? err.message : String(err);
+        error = plainStepError(err instanceof Error ? err.message : String(err));
         if (err && typeof err === "object" && "blocked" in err) status = "blocked";
         else if (err && typeof err === "object" && "stopped" in err) status = "stopped";
         else status = classifyStepError(error);
       }
-      const timedOut = /timed out|ran out of time/i.test(error);
+      const timedOut = /timed out|ran out of time/i.test(error ?? "");
       if (
         timedOut &&
         !signal.aborted &&
         (id === "open_store" || id === "find_product") &&
         (await withTimeout(pageLooksUsable(page), 500, signal))
+      ) {
+        status = "passed";
+        error = undefined;
+      } else if (
+        timedOut &&
+        !signal.aborted &&
+        id === "select_variant" &&
+        (await withTimeout(variantLooksSelected(page), 800, signal))
       ) {
         status = "passed";
         error = undefined;
@@ -483,17 +501,28 @@ async function runViewport(
 
     await recordConsent();
     if (id === "select_variant" || id === "find_product") {
-      await page
-        .locator("form[data-testid='product-form'], form[action*='/cart/add'], [data-testid^='pdp-size-'], fieldset, [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button']")
-        .first()
-        .scrollIntoViewIfNeeded({ timeout: 800 })
-        .catch(() => undefined);
+      const selected = page
+        .locator(
+          "[aria-checked='true'], [aria-pressed='true'], input[type='radio']:checked + label, input[type='radio']:checked, [data-testid^='pdp-size-'][class*='selected' i], [data-size][aria-checked='true'], fieldset label[class*='selected' i], select[name='id'], select[name='variant'], [data-testid='variant-select']",
+        )
+        .first();
+      if (await selected.isVisible().catch(() => false)) {
+        await selected.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => undefined);
+      } else {
+        await page
+          .locator("[data-testid^='pdp-size-'], fieldset, [data-testid='pdp-addToBag-submit'], [data-testid='pdp-atc-button'], form[action*='/cart/add']")
+          .first()
+          .scrollIntoViewIfNeeded({ timeout: 800 })
+          .catch(() => undefined);
+      }
     }
+    await page.waitForLoadState("domcontentloaded", { timeout: 800 }).catch(() => undefined);
     const shotPromise = screenshotJpeg(page, timings, signal);
     const sliced = sliceCapture(capture, marks);
     const durationMs = Date.now() - started;
     let screenshot = await shotPromise;
-    if (!screenshot && (id === "open_store" || id === "select_variant" || id === "open_cart")) {
+    if (!screenshot) {
+      await page.waitForLoadState("domcontentloaded", { timeout: 600 }).catch(() => undefined);
       screenshot = await screenshotJpeg(page, timings, signal);
     }
     const step: ScanStep = {
@@ -525,7 +554,7 @@ async function runViewport(
     );
     if (status === "passed" && !light) {
       const inspectStarted = Date.now();
-      issues.push(...((await withTimeout(inspectVisitedPage(page, id, viewport, allowLoopback, abortLog, target.hostname), 2500, signal)) ?? []));
+      issues.push(...((await withTimeout(inspectVisitedPage(page, id, viewport, allowLoopback, abortLog, target.hostname, { checkLinks: id === "open_store" }), 800, signal)) ?? []));
       timings.inspectMs += Date.now() - inspectStarted;
     }
     if (status === "blocked") {
@@ -628,8 +657,9 @@ async function runViewport(
       throw Object.assign(new Error(stopMessage), { stopped: true });
     }
     if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
+    await closeCartDrawer(page);
     await openCart(page, target.origin, platformRef.value, {
-      cartJsAllowed,
+      cartJsAllowed: platformRef.value === "shopify" && cartJsAllowed,
       cartPageAllowed,
       priorCount: recalledCartEvidence(page),
     });
@@ -653,6 +683,7 @@ async function runViewport(
       throw Object.assign(new Error(stopMessage), { stopped: true });
     }
     if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
+    await closeCartDrawer(page);
     await openCheckout(page, target.origin, platformRef.value);
     pagesVisited.count += 1;
     checkoutReached = await checkoutLooksReached(page);

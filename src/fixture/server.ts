@@ -227,6 +227,10 @@ export async function handleFixture(
   }
 
   if (url.pathname === "/cart.js" && method === "GET") {
+    if (/\bno_cart_js\b/.test(failQuery(url))) {
+      json(res, 404, { error: "not found" }, sid);
+      return;
+    }
     const hideCount = /\bcart_dawn\b|\bcart_custom\b|\bcart_qty_late\b|\bcart_drawer\b/.test(failQuery(url));
     json(
       res,

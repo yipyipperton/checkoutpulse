@@ -3,13 +3,15 @@ import type { Frame, Page } from "playwright-core";
 const dismissalLog = new WeakMap<Page, string[]>();
 const dismissalLocks = new WeakMap<Page, Promise<void>>();
 const scanDismissals = new WeakMap<Page, number>();
+const reportedDismissals = new WeakMap<Page, Set<string>>();
 
 const CONSENT_DISMISS = `(() => {
   const state = window;
   state.__cpConsentDismissals = state.__cpConsentDismissals || [];
   state.__cpConsentAttempts = state.__cpConsentAttempts || 0;
   const reject = /reject optional|reject all|decline|necessary only|only necessary|necessary cookies only|necessary cookies|only essential|essential only|essential cookies|accept only essential|accept essential|confirm my choices/i;
-  const close = /^(close|dismiss)$/i;
+  const close = /^(close|dismiss|×|✕|x)$/i;
+  const closeAria = /close|dismiss/i;
   const accept = /accept all cookies|accept all|accept|got it|allow all|i agree/i;
   const settings = /cookie settings|cookies settings|manage cookies|customize/i;
   const consentHint = /cookie|consent|privacy|onetrust|cookiebot|didomi|truste|shopify-pc/i;
@@ -86,14 +88,16 @@ const CONSENT_DISMISS = `(() => {
         button.click();
         return "";
       }
-      const consentContainer = consentHint.test(marker) || (container.getAttribute && container.getAttribute("data-testid") === "consent-banner");
+      const identity = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "")).slice(0, 200);
+      const consentContainer = consentHint.test(identity) || (container.getAttribute && container.getAttribute("data-testid") === "consent-banner") || (/cookie|consent/i.test(marker) && buttonsIn(container).some((node) => reject.test(labelOf(node)) || accept.test(labelOf(node))));
       if (close.test(label) && !consentContainer) continue;
       if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
       state.__cpConsentAttempts += 1;
       button.click();
-      record(label);
+      const recorded = close.test(label) && !consentContainer ? "popup:" + label : label;
+      record(recorded);
       state.__cpConsentDone = true;
-      return label;
+      return recorded;
     }
     if (frameConsent) {
       const buttons = Array.from(doc.querySelectorAll("button, [role='button'], a")).filter((node) => visible(node));
@@ -118,16 +122,17 @@ const CONSENT_DISMISS = `(() => {
   const main = dismissDoc(document, false);
   if (main) return main;
   const popup = (() => {
-    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i]"));
+    const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i], [class*='overlay' i]"));
     for (const container of dialogs) {
       if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
       const marker = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "") + " " + (container.textContent || "")).slice(0, 400);
       if (consentHint.test(marker)) continue;
       if (!containerVisible(container)) continue;
+      if (/cart|bag|basket/i.test(marker) && !/explore this product|newsletter|signup|sign up/i.test(marker)) continue;
       const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
-      const button = buttons.find((node) => close.test(labelOf(node)));
+      const button = buttons.find((node) => close.test(labelOf(node)) || closeAria.test(node.getAttribute("aria-label") || ""));
       if (!button) continue;
-      const label = "popup:" + (labelOf(button) || "Dismiss");
+      const label = "popup:" + (labelOf(button) || button.getAttribute("aria-label") || "Dismiss");
       if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
       state.__cpConsentAttempts += 1;
       button.click();
@@ -194,9 +199,13 @@ function looksLikeRegexSource(label: string): boolean {
 function rememberDismissal(page: Page, label: string): void {
   const clean = cleanLabel(label);
   if (!clean || looksLikeRegexSource(clean)) return;
+  const seen = reportedDismissals.get(page) ?? new Set<string>();
+  if (seen.has(clean)) return;
   const list = dismissalLog.get(page) ?? [];
   if (list.includes(clean)) return;
   if ((scanDismissals.get(page) ?? 0) >= 8) return;
+  seen.add(clean);
+  reportedDismissals.set(page, seen);
   list.push(clean);
   dismissalLog.set(page, list);
   scanDismissals.set(page, (scanDismissals.get(page) ?? 0) + 1);
@@ -214,10 +223,14 @@ export async function takeConsentDismissals(page: Page): Promise<string[]> {
       return found;
     })
     .catch(() => [] as string[]);
+  const seen = reportedDismissals.get(page) ?? new Set<string>();
   for (const label of fromPage) {
     const clean = cleanLabel(label);
-    if (clean && !looksLikeRegexSource(clean) && !list.includes(clean)) list.push(clean);
+    if (!clean || looksLikeRegexSource(clean) || list.includes(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    list.push(clean);
   }
+  reportedDismissals.set(page, seen);
   return list;
 }
 

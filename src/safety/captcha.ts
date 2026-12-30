@@ -16,16 +16,6 @@ const CAPTCHA_SELECTORS = [
 ];
 
 export async function detectCaptcha(page: Page): Promise<string | undefined> {
-  for (const selector of CAPTCHA_SELECTORS) {
-    try {
-      const loc = page.locator(selector).first();
-      if (await loc.isVisible({ timeout: 250 }).catch(() => false)) {
-        return selector;
-      }
-    } catch {
-      // Selector may be invalid on some pages; keep scanning.
-    }
-  }
   const title = (await page.title().catch(() => "")).toLowerCase();
   if (title.includes("attention required") || title.includes("just a moment") || title.includes("verifying your connection")) {
     return "challenge-title";
@@ -33,7 +23,7 @@ export async function detectCaptcha(page: Page): Promise<string | undefined> {
   const body = (
     await page
       .locator("body")
-      .innerText({ timeout: 400 })
+      .innerText({ timeout: 250 })
       .catch(() => "")
   ).toLowerCase();
   if (
@@ -42,6 +32,16 @@ export async function detectCaptcha(page: Page): Promise<string | undefined> {
     )
   ) {
     return "bot-verification";
+  }
+  for (const selector of CAPTCHA_SELECTORS) {
+    try {
+      const loc = page.locator(selector).first();
+      if (await loc.isVisible().catch(() => false)) {
+        return selector;
+      }
+    } catch {
+      // Selector may be invalid on some pages; keep scanning.
+    }
   }
   return undefined;
 }

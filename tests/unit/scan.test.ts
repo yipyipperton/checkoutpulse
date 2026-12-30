@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AbortLog, isAccountOrAuthLink, isFailedToLoadResource } from "../../src/scan/abort-log.js";
 import { isAbortedNavigation } from "../../src/scan/actions.js";
-import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence } from "../../src/scan/classify.js";
+import { classifyStepError, isBenignThirdPartyNoise, partitionNetworkEvidence, plainStepError } from "../../src/scan/classify.js";
 import { platformFromSignals } from "../../src/scan/detect.js";
 import { dedupeIssues, networkIssues } from "../../src/scan/inspect.js";
 import { acquireScanSlot, createLaunchGate, releaseScanSlot, resetScanSlots, tryAcquireScanSlot } from "../../src/scan/launch.js";
@@ -67,6 +67,8 @@ describe("third-party noise and step outcomes", () => {
     expect(isBenignThirdPartyNoise("GET https://www.google-analytics.com/g/collect 204", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 204", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("POST https://www.brooklinen.com/g/collect 403", "www.brooklinen.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("POST https://www.gymshark.com/metrics/ga/g/c 403", "www.gymshark.com")).toBe(true);
+    expect(isBenignThirdPartyNoise("GET https://www.gymshark.com/analytics/collect 403", "www.gymshark.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://cdn.yofi.ai/pixel 403", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("GET https://api.segment.io/v1/t 200", "www.brooklinen.com")).toBe(true);
     expect(isBenignThirdPartyNoise("404 https://cdn.attn.tv/tag.js", "www.brooklinen.com")).toBe(true);
@@ -95,6 +97,8 @@ describe("third-party noise and step outcomes", () => {
     expect(classifyStepError("CheckoutPulse couldn't complete this step. Step timed out after 5000 ms.")).toBe("inconclusive");
     expect(classifyStepError("Add to cart looked like a dead button: no navigation, cart count, or DOM change.")).toBe("failed");
     expect(classifyStepError("Add to cart failed: Could not add to cart.")).toBe("failed");
+    expect(plainStepError("locator.click: Timeout 1500ms exceeded.\nCall log:\n  - <div class=\"bag-drawer\"> intercepts pointer events")).toMatch(/covered the control/);
+    expect(plainStepError("locator.click: Timeout 1500ms exceeded.\nCall log:\n  - <div class=\"bag-drawer\"> intercepts pointer events")).not.toMatch(/locator\.click|Call log/);
     expect(overallScanStatus({ blocked: false, failed: false, stopped: true, inconclusive: false, timedOut: false })).toBe("stopped");
     expect(overallScanStatus({ blocked: false, failed: false, stopped: false, inconclusive: true, timedOut: false })).toBe("inconclusive");
   });
@@ -348,7 +352,38 @@ describe("scan outcome notes and navigation retry", () => {
           },
         ],
       }),
-    ).toBe("Reached checkout page, stopped before submit.");
+    ).toBe("The checkout step did not finish.");
+    expect(
+      scanOutcomeNote({
+        steps: [],
+        checkoutReached: false,
+        viewports: [
+          {
+            viewport: "desktop",
+            width: 1280,
+            height: 800,
+            status: "stopped",
+            checkoutReached: false,
+            issues: [],
+            steps: [
+              { id: "select_variant", name: "Selecting a variant", status: "passed", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+              { id: "open_checkout", name: "Opening checkout", status: "stopped", durationMs: 10, consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+          {
+            viewport: "mobile",
+            width: 390,
+            height: 844,
+            status: "inconclusive",
+            checkoutReached: false,
+            issues: [],
+            steps: [
+              { id: "select_variant", name: "Selecting a variant", status: "inconclusive", durationMs: 7000, error: "CheckoutPulse couldn't complete this step. Step timed out after 7000 ms.", consoleErrors: [], httpErrors: [], failedRequests: [] },
+            ],
+          },
+        ],
+      }),
+    ).toBe("The variant step did not finish.");
     expect(isAbortedNavigation(new Error("page.goto: net::ERR_ABORTED"))).toBe(true);
   });
 });

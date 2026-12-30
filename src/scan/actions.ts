@@ -1,5 +1,5 @@
 import type { Page } from "playwright-core";
-import { inconclusiveMessage } from "./classify.js";
+import { inconclusiveMessage, plainStepError } from "./classify.js";
 import { consentBannerVisible, dismissConsent } from "./consent.js";
 import type { ScanPlatform } from "./types.js";
 
@@ -311,13 +311,44 @@ async function fixtureCartCount(page: Page): Promise<number | undefined> {
   }
 }
 
+const DRAWER_SELECTOR =
+  "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i], [data-testid='cart-notification'], [id*='bag' i], [class*='bag-drawer' i], [class*='mini-bag' i], [data-testid*='bag' i], [aria-label*='bag' i], [aria-label*='cart' i]";
+
 async function drawerHasLineItem(page: Page): Promise<boolean> {
-  const drawer = page.locator(
-    "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i], [data-testid='cart-notification']",
-  );
-  if (!(await drawer.first().isVisible().catch(() => false))) return false;
-  const text = await drawer.first().innerText().catch(() => "");
-  return Boolean(text) && !/your cart is empty|cart is empty/i.test(text) && /qty|quantity|remove|item|mug|×|x\s*\d/i.test(text);
+  const drawer = page.locator(DRAWER_SELECTOR);
+  const count = await drawer.count().catch(() => 0);
+  for (let index = 0; index < Math.min(count, 4); index += 1) {
+    const node = drawer.nth(index);
+    if (!(await node.isVisible().catch(() => false))) continue;
+    const text = await node.innerText().catch(() => "");
+    if (text && !/your cart is empty|cart is empty|your bag is empty|bag is empty/i.test(text) && /qty|quantity|remove|item|mug|size|×|x\s*\d/i.test(text)) {
+      return true;
+    }
+  }
+  return page
+    .evaluate(() => {
+      const nodes = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], aside, [class*='drawer' i], [id*='drawer' i]"));
+      return nodes.some((node) => {
+        const el = node as HTMLElement;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 40) return false;
+        const text = el.innerText || "";
+        if (/your cart is empty|cart is empty|your bag is empty|bag is empty/i.test(text)) return false;
+        return /your bag|your cart|shopping bag|added to/i.test(text) && /qty|quantity|remove|size|item/i.test(text);
+      });
+    })
+    .catch(() => false);
+}
+
+export async function closeCartDrawer(page: Page): Promise<void> {
+  const drawer = page.locator(DRAWER_SELECTOR).first();
+  if (!(await drawer.isVisible().catch(() => false))) return;
+  const close = drawer.locator("button[aria-label*='close' i], button[aria-label*='dismiss' i], [data-testid*='close' i], button:has-text('Close'), button:has-text('Continue shopping')").first();
+  if (await close.isVisible().catch(() => false)) {
+    await close.click({ timeout: 800 }).catch(() => undefined);
+  } else {
+    await page.keyboard.press("Escape").catch(() => undefined);
+  }
 }
 
 async function addLooksLoading(page: Page): Promise<boolean> {
@@ -338,8 +369,10 @@ async function cartHasItems(page: Page, platform: ScanPlatform, beforeCount: num
     const fixtureCount = await fixtureCartCount(page);
     if (fixtureCount !== undefined && fixtureCount > 0) return true;
   }
-  const apiCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
-  if (apiCount !== undefined && apiCount > 0) return true;
+  if (platform === "shopify" || platform === "fixture") {
+    const apiCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
+    if (apiCount !== undefined && apiCount > 0) return true;
+  }
   if (await drawerHasLineItem(page)) return true;
   if (/\/cart|\/bag|\/basket/i.test(page.url())) {
     const lines = await page.locator("[data-testid='cart-line'], .cart-item, .cart__item, tr.cart-item").count().catch(() => 0);
@@ -388,11 +421,23 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
     }
   }
   if (!clicked) {
-    const detail = lastError instanceof Error ? lastError.message : "No add-to-cart candidate was clickable.";
-    throw new Error(inconclusiveMessage(detail));
+    if (await cartHasItems(page, platform, beforeCount)) {
+      rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+      return;
+    }
+    const detail = plainStepError(lastError instanceof Error ? lastError.message : "No add-to-cart candidate was clickable.");
+    throw new Error(detail.startsWith("CheckoutPulse") ? detail : inconclusiveMessage(detail));
+  }
+  if (await cartHasItems(page, platform, beforeCount)) {
+    rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+    return;
   }
   const bannerAfterClick = await consentBannerVisible(page);
   if (bannerAfterClick) await dismissConsent(page);
+  if (await cartHasItems(page, platform, beforeCount)) {
+    rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+    return;
+  }
   if (bannerAfterClick || !(await cartHasItems(page, platform, beforeCount))) {
     await dismissConsent(page);
     const evidenceDeadline = Date.now() + 800;
@@ -400,28 +445,43 @@ export async function clickAddToCart(page: Page, platform: ScanPlatform): Promis
       if (await consentBannerVisible(page)) await dismissConsent(page);
       await sleep(100);
     }
-    if (!(await cartHasItems(page, platform, beforeCount))) {
-      await dismissConsent(page);
-      const retry = candidates[0];
-      if (retry) await clickControl(page, retry);
+    if (await cartHasItems(page, platform, beforeCount)) {
+      rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+      return;
     }
+    await dismissConsent(page);
+    const retry = candidates[0];
+    if (retry) {
+      try {
+        await clickControl(page, retry);
+      } catch (err) {
+        if (await cartHasItems(page, platform, beforeCount)) {
+          rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+          return;
+        }
+        throw new Error(plainStepError(err instanceof Error ? err.message : String(err)));
+      }
+    }
+  }
+  if (await cartHasItems(page, platform, beforeCount)) {
+    rememberCartEvidence(page, (await cartCount(page)) ?? 1);
+    return;
   }
   const evidence = await waitForAddEvidence(page, platform, beforeCount);
   if (evidence === "added") {
     const afterCount = (await cartCount(page)) ?? 1;
     rememberCartEvidence(page, afterCount > 0 ? afterCount : 1);
+    const pageError = await page.locator("[role='alert'], .errors, .product-form__error-message, .woocommerce-error").first().innerText({ timeout: 300 }).catch(() => "");
+    if (pageError && /error|unavailable|sold out|could not/i.test(pageError)) {
+      throw new Error(`Add to cart showed an error: ${pageError}`);
+    }
+    return;
   }
   if (evidence === "loading") {
     throw new Error("Add to cart stayed in a loading state and the cart stayed empty.");
   }
-  if (evidence !== "added") {
-    const status = platform === "fixture" ? await page.locator("#product-status").innerText({ timeout: 400 }).catch(() => "") : "";
-    throw new Error(status ? `Add to cart failed: ${status}` : "Add to cart failed: the cart stayed empty.");
-  }
-  const pageError = await page.locator("[role='alert'], .errors, .product-form__error-message, .woocommerce-error").first().innerText({ timeout: 300 }).catch(() => "");
-  if (pageError && /error|unavailable|sold out|could not/i.test(pageError)) {
-    throw new Error(`Add to cart showed an error: ${pageError}`);
-  }
+  const status = platform === "fixture" ? await page.locator("#product-status").innerText({ timeout: 400 }).catch(() => "") : "";
+  throw new Error(status ? `Add to cart failed: ${status}` : "Add to cart failed: the cart stayed empty.");
 }
 
 export async function shopifyUiAddToCartReady(page: Page): Promise<boolean> {
@@ -497,9 +557,7 @@ export async function readShopifyCartItemCount(
 }
 
 export async function cartDrawerVisible(page: Page): Promise<boolean> {
-  const drawer = page.locator(
-    "cart-drawer, #CartDrawer, .cart-drawer, [data-cart-drawer], [id*='cart-drawer' i], [class*='cart-drawer' i]",
-  );
+  const drawer = page.locator(DRAWER_SELECTOR);
   return drawer.first().isVisible().catch(() => false);
 }
 
@@ -583,11 +641,11 @@ export async function openCart(
   }
 
   let confirmedCount: number | undefined;
-  let cartJsReason = options.cartJsAllowed === false ? "robots.txt disallows /cart.js" : undefined;
-  if (options.cartJsAllowed !== false) {
+  let cartJsReason: string | undefined;
+  if (platform === "shopify" && options.cartJsAllowed !== false) {
     const cartJs = await readShopifyCartItemCount(page, pageOrigin || origin);
     confirmedCount = cartJs.count;
-    cartJsReason = cartJs.reason;
+    cartJsReason = cartJs.count === undefined ? cartJs.reason : undefined;
     if (confirmedCount !== undefined && confirmedCount > 0) rememberCartEvidence(page, confirmedCount);
   }
   if ((await cartDrawerVisible(page)) && ((await waitForCartEvidence(page, 2500)) || (confirmedCount !== undefined && confirmedCount > 0))) {

@@ -23,6 +23,7 @@ export async function inspectVisitedPage(
   allowLoopback = false,
   abortLog?: AbortLog,
   storeHost = "",
+  options: { checkLinks?: boolean } = {},
 ): Promise<ScanIssue[]> {
   const issues: ScanIssue[] = [];
 
@@ -81,6 +82,8 @@ export async function inspectVisitedPage(
     );
   }
 
+  if (options.checkLinks === false) return issues;
+
   const sampleLinks = await page
     .evaluate(() => {
       const seen = new Set<string>();
@@ -90,19 +93,19 @@ export async function inspectVisitedPage(
         if (!href.startsWith(location.origin) || seen.has(href)) continue;
         seen.add(href);
         hrefs.push(href);
-        if (hrefs.length >= 8) break;
+        if (hrefs.length >= 4) break;
       }
       return hrefs;
     })
     .catch(() => [] as string[]);
 
-  for (const href of sampleLinks.filter((item) => !isAccountOrAuthLink(item)).slice(0, 2)) {
+  for (const href of sampleLinks.filter((item) => !isAccountOrAuthLink(item)).slice(0, 1)) {
     try {
       const link = new URL(href);
       if (!(await hostIsSafeForScan(link.hostname, allowLoopback))) continue;
-      let res = await page.request.fetch(href, { method: "HEAD", timeout: 400, maxRedirects: 2 });
-      if (res.status() === 405 || res.status() === 404 || res.status() === 501) {
-        res = await page.request.fetch(href, { method: "GET", timeout: 400, maxRedirects: 2 });
+      let res = await page.request.fetch(href, { method: "HEAD", timeout: 250, maxRedirects: 1 });
+      if (res.status() === 405 || res.status() === 501) {
+        res = await page.request.fetch(href, { method: "GET", timeout: 250, maxRedirects: 1 });
       }
       if (res.status() >= 400) {
         issues.push(

@@ -24,6 +24,9 @@ const BENIGN_THIRD_PARTY = [
   /\/g\/collect/i,
   /google-analytics\.com\/g\/collect/i,
   /\/g\/collect.*403|403.*\/g\/collect/i,
+  /\/metrics\//i,
+  /\/(?:ga|gtag|collect|analytics|metrics)(?:\/|$|\?)/i,
+  /[?&](?:ga|gtag|collect|analytics)=/i,
   /hotjar\.io/i,
   /hotjar\.com/i,
   /attn\.tv/i,
@@ -97,4 +100,20 @@ export function classifyStepError(message: string): OutcomeKind {
 
 export function inconclusiveMessage(detail: string): string {
   return `CheckoutPulse couldn't complete this step. ${detail}`;
+}
+
+export function plainStepError(message: string): string {
+  if (/intercepts pointer events/i.test(message)) {
+    return inconclusiveMessage("A popup or cart drawer covered the control.");
+  }
+  if (/Timeout \d+ms exceeded|locator\.|page\.click|waiting for|Call log:/i.test(message)) {
+    return inconclusiveMessage("A control did not respond in time.");
+  }
+  if (/Target closed|page has been closed|browser has been closed/i.test(message)) {
+    return inconclusiveMessage("The page closed before this step finished.");
+  }
+  if (/net::ERR_/i.test(message)) {
+    return inconclusiveMessage("The store page could not be loaded.");
+  }
+  return message;
 }
