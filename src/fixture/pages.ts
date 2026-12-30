@@ -27,10 +27,21 @@ export function layout(title: string, body: string, extraHead = ""): string {
 
 export function homePage(failQuery = ""): string {
   const preferPrice = /\bprefer_price\b/.test(failQuery);
+  const catalogRank = /\bcatalog_rank\b/.test(failQuery);
+  const catalogRetry = /\bcatalog_retry\b/.test(failQuery);
+  const slowCatalog = /\bslow_catalog\b/.test(failQuery);
   const links = preferPrice
     ? `<p><a href="/products/care-sample">Care sample accessory $8.00</a></p>
         <p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">Bestseller Aurora mug $28.00</a></p>`
-    : `<p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>`;
+    : catalogRank
+      ? `<p><a href="/products/washable-rug">Washable Rug $561.75</a></p>
+        <p><a class="btn" href="/products/bath-towel" data-testid="shop-product">Bath Towel $48.00</a></p>`
+      : catalogRetry
+        ? `<p><a href="/products/gone-polo">Discontinued Polo $36.00</a></p>
+        <p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">Aurora mug $28.00</a></p>`
+        : slowCatalog
+          ? `<p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>`
+          : `<p><a class="btn" href="/products/aurora-mug" data-testid="shop-product">View the Aurora mug</a></p>`;
   return layout(
     "Home",
     `<section class="hero">
@@ -69,6 +80,10 @@ export function productPage(failQuery: string): string {
   const emailPopup = /\bemail_popup\b/.test(failQuery);
   const bundleOptions = /\bbundle_options\b/.test(failQuery);
   const consentManage = /\bconsent_manage\b/.test(failQuery);
+  const storagePrefs = /\bstorage_prefs\b/.test(failQuery);
+  const escapePopup = /\bescape_popup\b/.test(failQuery);
+  const slowPdpLoad = /\bslow_pdp_load\b/.test(failQuery);
+  const variantLate = /\bvariant_late\b/.test(failQuery);
   const genericClose = /\bgeneric_close\b/.test(failQuery);
   const slowStore = /\bslow_store\b/.test(failQuery);
   const sandboxFrame = /\bsandbox_frame\b/.test(failQuery) || slowStore;
@@ -151,6 +166,9 @@ export function productPage(failQuery: string): string {
     ${fakeShopify ? `<link rel="stylesheet" href="https://cdn.shopify.com/s/files/1/0000/0000/t/1/assets/theme.css" />` : ""}
     ${emailPopup ? `<div id="klaviyo-popup" class="klaviyo-form" role="dialog" aria-label="20% off" style="position:fixed;inset:18%;background:#fff;z-index:48;padding:16px"><p>Get 20% off</p><input type="email" placeholder="Email" /><button type="button" id="email-close" aria-label="Close">×</button><a href="#" id="email-nothanks">No thanks</a></div>` : ""}
     ${consentManage ? `<div id="cookie-banner" class="cookie-banner" data-testid="consent-banner" role="dialog" aria-label="Cookie consent" style="position:fixed;inset:auto 0 0 0;background:#fff;z-index:50;padding:16px"><p>We use cookies.</p><button type="button" id="consent-accept-manage">Accept All Cookies</button><button type="button" id="consent-manage">Manage</button><button type="button" id="consent-reject-manage" hidden>Reject all</button></div>` : ""}
+    ${storagePrefs ? `<div id="storage-prefs" class="cookie-preferences" data-testid="consent-banner" role="dialog" aria-label="Storage Preferences" style="position:fixed;inset:20%;background:#fff;z-index:55;padding:16px"><p>Storage Preferences</p><label><input type="checkbox" id="pref-analytics" checked /> Analytics</label><button type="button" id="save-prefs">Save preferences</button></div>` : ""}
+    ${escapePopup ? `<div id="escape-overlay" class="popup-overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:47"><div id="escape-popup" class="marketing-popup" role="dialog" aria-label="20% off" style="position:fixed;inset:22%;background:#fff;padding:16px"><p>Get 20% off</p><button type="button" id="escape-nothanks">No thanks</button></div></div>` : ""}
+    ${slowPdpLoad ? `<script src="/slow-load.js"></script>` : ""}
     <script>
       const fail = ${JSON.stringify(failQuery)};
       const form = document.getElementById('product-form');
@@ -234,6 +252,36 @@ export function productPage(failQuery: string): string {
         };
         document.getElementById('email-close')?.addEventListener('click', () => closeEmail('Close'));
         document.getElementById('email-nothanks')?.addEventListener('click', (event) => { event.preventDefault(); closeEmail('No thanks'); });
+      }
+      if (/\\bvariant_late\\b/.test(fail)) {
+        const select = document.getElementById('variant');
+        if (select) select.value = '';
+        setTimeout(() => {
+          if (select) {
+            select.value = 'sand';
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }, 1600);
+      }
+      if (/\\bstorage_prefs\\b/.test(fail)) {
+        document.getElementById('save-prefs')?.addEventListener('click', () => {
+          const analytics = document.getElementById('pref-analytics');
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Save preferences' }) });
+          if (analytics && !analytics.checked) document.getElementById('storage-prefs')?.remove();
+        });
+      }
+      if (/\\bescape_popup\\b/.test(fail)) {
+        const closeEscape = (label) => {
+          fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label }) });
+          document.getElementById('escape-overlay')?.remove();
+        };
+        document.getElementById('escape-nothanks')?.addEventListener('click', () => closeEscape('No thanks'));
+        document.getElementById('escape-overlay')?.addEventListener('click', (event) => {
+          if (event.target && event.target.id === 'escape-overlay') closeEscape('backdrop');
+        });
+        document.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape') fetch('/api/consent-click', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'Escape ignored' }) });
+        });
       }
       if (/\\bconsent_manage\\b/.test(fail)) {
         document.getElementById('consent-manage')?.addEventListener('click', () => {
@@ -393,6 +441,7 @@ export function cartPage(failQuery: string): string {
   const customCart = /\bcart_custom\b/.test(failQuery);
   const cartJsOnly = /\bcart_js_only\b/.test(failQuery);
   const cartQtyLate = /\bcart_qty_late\b/.test(failQuery);
+  const emptyCartBadge = /\bempty_cart_badge\b/.test(failQuery);
   const q = failQuery ? `?fail=${encodeURIComponent(failQuery)}` : "";
   if (dawnCart) {
     return layout(
@@ -440,6 +489,20 @@ export function cartPage(failQuery: string): string {
           const root = document.getElementById('late-cart');
           if (root) root.innerHTML = '<p>Aurora Ceramic Mug</p><p>Qty: 1</p><button type="button">Remove</button>';
         }, 1200);
+      </script>`,
+    );
+  }
+  if (emptyCartBadge) {
+    return layout(
+      "Cart",
+      `<section style="padding: 28px 0 48px">
+        <h1>Your cart</h1>
+        <p>There are currently no items in the cart.</p>
+        <p><a href="/products/aurora-mug">Continue shopping</a></p>
+      </section>
+      <script>
+        const link = document.querySelector('[data-testid="cart-link"]');
+        if (link) link.textContent = 'Cart 1';
       </script>`,
     );
   }

@@ -105,7 +105,7 @@ export function classifyStepError(message: string): OutcomeKind {
   ) {
     return "inconclusive";
   }
-  if (/dead button|4\d\d|5\d\d|could not add|unavailable|no longer available|error message|not reachable|cart stayed empty|loading state|add to cart failed|product page returned/i.test(message)) {
+  if (/dead button|4\d\d|5\d\d|could not add|unavailable|no longer available|error message|not reachable|cart stayed empty|no items in the cart|loading state|add to cart failed|product page returned/i.test(message)) {
     return "failed";
   }
   return "inconclusive";

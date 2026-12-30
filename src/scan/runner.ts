@@ -12,6 +12,8 @@ import {
   gotoWithAbortRetry,
   openCart,
   openCheckout,
+  cartPageLooksEmpty,
+  pdpDomReady,
   pdpLooksPurchasable,
   productPageReached,
   recalledCartEvidence,
@@ -373,12 +375,18 @@ function viewportStatus(steps: ScanStep[]): ScanStatus {
   return "passed";
 }
 
-function stepTimeout(id: ScanStepId, viewport: ScanViewport): number {
-  if (id === "open_store" || id === "find_product") return SCAN_NAV_TIMEOUT_MS + 3_000;
-  if (id === "open_cart") return 14_000;
-  if (id === "add_to_cart") return 16_000;
-  if (id === "select_variant") return viewport === "mobile" ? 12_000 : 10_000;
-  return SCAN_STEP_TIMEOUT_MS;
+function stepTimeout(id: ScanStepId, viewport: ScanViewport, remainingMs = SCAN_TOTAL_BUDGET_MS): number {
+  let base = SCAN_STEP_TIMEOUT_MS;
+  if (id === "open_store" || id === "find_product") base = SCAN_NAV_TIMEOUT_MS + 3_000;
+  else if (id === "open_cart") base = 14_000;
+  else if (id === "add_to_cart") base = 16_000;
+  else if (id === "select_variant") base = viewport === "mobile" ? 12_000 : 10_000;
+  const remaining = Math.max(0, remainingMs);
+  if (remaining > base + 12_000) {
+    const extra = id === "select_variant" ? 6_000 : 2_000;
+    return Math.min(base + extra, remaining - 4_000);
+  }
+  return Math.max(500, Math.min(base, remaining));
 }
 
 async function runViewport(
@@ -478,7 +486,7 @@ async function runViewport(
     const marks = { c: capture.consoleErrors.length, h: capture.httpErrors.length, f: capture.failedRequests.length };
     let status: ScanStepStatus = "passed";
     let error: string | undefined;
-    const timeoutMs = Math.max(500, Math.min(stepTimeout(id, viewport), deadline - Date.now()));
+    const timeoutMs = stepTimeout(id, viewport, deadline - Date.now());
     try {
       await raceDeadline(
         (async () => {
@@ -517,7 +525,7 @@ async function runViewport(
         (id === "open_store" || id === "find_product") &&
         !(await withTimeout(detectCaptcha(page), 500, signal)) &&
         (await withTimeout(pageLooksUsable(page), 500, signal)) &&
-        (id !== "find_product" || ((await withTimeout(productPageReached(page), 1500, signal)) && (await withTimeout(pdpLooksPurchasable(page), 1500, signal))?.ok))
+        (id !== "find_product" || (await withTimeout(pdpDomReady(page), 1500, signal)))
       ) {
         status = "passed";
         error = undefined;
@@ -535,8 +543,8 @@ async function runViewport(
         timedOut &&
         !signal.aborted &&
         id === "select_variant" &&
-        (await withTimeout(productPageReached(page), 800, signal)) &&
-        (await withTimeout(variantLooksSelected(page), 800, signal))
+        (await withTimeout(productPageReached(page), 1500, signal)) &&
+        (await withTimeout(variantLooksSelected(page), 1500, signal))
       ) {
         status = "passed";
         error = undefined;
@@ -545,6 +553,7 @@ async function runViewport(
         status !== "stopped" &&
         (id === "add_to_cart" || id === "open_cart") &&
         !(await withTimeout(detectCaptcha(page), 500, signal)) &&
+        !(await withTimeout(cartPageLooksEmpty(page), 500, signal)) &&
         ((recalledCartEvidence(page) ?? 0) > 0 || (await withTimeout(cartHasVisibleEvidence(page), 800, signal)))
       ) {
         status = "passed";
@@ -559,9 +568,29 @@ async function runViewport(
     }
 
     await recordConsent();
-    if (id === "open_store") {
+    if (id === "open_store" || id === "find_product") {
       await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
       await page.waitForLoadState("load", { timeout: 1500 }).catch(() => undefined);
+      await page
+        .evaluate(
+          () =>
+            Promise.race([
+              Promise.all(
+                Array.from(document.images)
+                  .slice(0, 8)
+                  .map((img) =>
+                    img.complete
+                      ? Promise.resolve()
+                      : new Promise<void>((resolve) => {
+                          img.addEventListener("load", () => resolve(), { once: true });
+                          img.addEventListener("error", () => resolve(), { once: true });
+                        }),
+                  ),
+              ),
+              new Promise<void>((resolve) => setTimeout(resolve, 800)),
+            ]),
+        )
+        .catch(() => undefined);
     }
     if (id === "select_variant" || id === "find_product") {
       const productControl = page
@@ -648,29 +677,68 @@ async function runViewport(
   });
 
   await runStep("find_product", async () => {
-    const candidates =
+    const rankStarted = Date.now();
+    const linkFallback = async () => {
+      const hrefs = await page
+        .evaluate(() =>
+          Array.from(document.querySelectorAll("a[href]"))
+            .map((anchor) => (anchor as HTMLAnchorElement).href)
+            .filter((href) => /\/products\/|\/product\//i.test(href)),
+        )
+        .catch(() => [] as string[]);
+      return hrefs.slice(0, 3);
+    };
+    const ranked =
       viewport === "mobile" && productUrlRef.value
         ? [productUrlRef.value]
-        : await listProductCandidates(page, target, platformRef.value, allowLoopback);
+        : await Promise.race([
+            listProductCandidates(page, target, platformRef.value, allowLoopback),
+            new Promise<string[]>((resolve) => {
+              setTimeout(() => {
+                void linkFallback().then(resolve);
+              }, 2500);
+            }),
+          ]);
+    debug.push(`${viewport} find_product ranking ${Date.now() - rankStarted} ms, ${ranked.length} candidate(s)`);
+    const currentProduct = /\/products\/|\/product\//i.test(page.url()) && (await pdpDomReady(page)) ? [page.url()] : [];
+    const candidates = ranked.length > 0 ? ranked : currentProduct;
     if (candidates.length === 0) throw new Error(inconclusiveMessage("Could not find a product link on this store."));
     let lastReason = "A product page was not reached.";
     for (const productUrl of candidates.slice(0, 3)) {
-      const next = new URL(productUrl);
-      if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache, robotsPolicy, timings))) {
-        throw Object.assign(new Error(`robots.txt disallows ${next.pathname}.`), { blocked: true });
+      try {
+        const next = new URL(productUrl);
+        if (!(await robotsAllows(next.toString(), allowLoopback, robotsCache, robotsPolicy, timings))) {
+          throw Object.assign(new Error(`robots.txt disallows ${next.pathname}.`), { blocked: true });
+        }
+        const currentPath = new URL(page.url()).pathname.replace(/\/$/, "");
+        const nextPath = next.pathname.replace(/\/$/, "");
+        if (currentPath !== nextPath) {
+          if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
+          const navStarted = Date.now();
+          await gotoUsable(page, productUrl, Math.min(SCAN_NAV_TIMEOUT_MS, 8_000));
+          pagesVisited.count += 1;
+          debug.push(`${viewport} find_product navigation ${Date.now() - navStarted} ms`);
+        } else {
+          debug.push(`${viewport} find_product reused the loaded page`);
+        }
+        const verifyStarted = Date.now();
+        const readyDeadline = Date.now() + 2500;
+        while (Date.now() < readyDeadline && !(await pdpDomReady(page))) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const purchasable = await pdpLooksPurchasable(page);
+        debug.push(`${viewport} find_product verify ${Date.now() - verifyStarted} ms`);
+        const unavailable = /no longer available|sold out|HTTP 404|HTTP 410|not found|could not be checked/i.test(purchasable.reason ?? "");
+        if ((await pdpDomReady(page)) && (purchasable.ok || !unavailable)) {
+          productUrlRef.value = page.url();
+          await recordConsent();
+          return;
+        }
+        lastReason = purchasable.reason ?? "A product page was not reached.";
+      } catch (err) {
+        if (err && typeof err === "object" && "blocked" in err) throw err;
+        lastReason = err instanceof Error ? err.message : String(err);
       }
-      if (page.url() !== productUrl) {
-        if (pagesVisited.count >= SCAN_MAX_PAGES) throw new Error(inconclusiveMessage("Page visit cap reached."));
-        await gotoUsable(page, productUrl, SCAN_NAV_TIMEOUT_MS);
-        pagesVisited.count += 1;
-      }
-      const purchasable = await pdpLooksPurchasable(page);
-      if ((await productPageReached(page)) && purchasable.ok) {
-        productUrlRef.value = page.url();
-        await recordConsent();
-        return;
-      }
-      lastReason = purchasable.reason ?? "A product page was not reached.";
     }
     throw new Error(lastReason);
   });

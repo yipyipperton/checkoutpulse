@@ -105,6 +105,24 @@ export async function pdpLooksPurchasable(page: Page): Promise<{ ok: boolean; re
   return verdict;
 }
 
+export async function pdpDomReady(page: Page): Promise<boolean> {
+  const status = mainDocumentStatusOf(page);
+  if (status === 404 || status === 410) return false;
+  return page
+    .evaluate(() => {
+      const title = (document.querySelector("h1")?.textContent || document.title || "").replace(/\s+/g, " ").trim();
+      if (title.length < 2) return false;
+      const text = `${document.title} ${document.body?.innerText ?? ""}`;
+      if (/no longer available|this product is no longer available|product not found|page not found/i.test(text)) return false;
+      const price = /\$\s*\d|\d+[.,]\d{2}/.test(text);
+      const add = Array.from(document.querySelectorAll("button, [role='button'], input[type='submit']")).some((node) =>
+        /add to (cart|bag|basket)/i.test(`${node.textContent ?? ""} ${(node as HTMLInputElement).value ?? ""} ${node.getAttribute("aria-label") ?? ""}`),
+      );
+      return price || add;
+    })
+    .catch(() => false);
+}
+
 export async function productPageReached(page: Page): Promise<boolean> {
   if (await detectCaptcha(page)) return false;
   return page
@@ -245,7 +263,7 @@ export async function variantLooksSelected(page: Page): Promise<boolean> {
       );
       if (sizeChosen) return true;
       const select = document.querySelector("select[name='id'], select[name='variant'], [data-testid='variant-select']") as HTMLSelectElement | null;
-      if (select?.value) return true;
+      if (select) return Boolean(select.value);
       const hidden = document.querySelector("input[name='id'], input[name='variant'], form[data-testid='product-form'] input[type='hidden']") as HTMLInputElement | null;
       if (hidden?.value) return true;
       if (/[?&]variant=\d+/.test(location.search)) return true;
@@ -485,7 +503,7 @@ async function drawerHasLineItem(page: Page): Promise<boolean> {
         const looksReal = (text: string) => {
           const cleaned = text.replace(/\s+/g, " ").trim();
           if (cleaned.length < 4) return false;
-          if (/your cart is empty|cart is empty|your bag is empty|bag is empty/i.test(cleaned)) return false;
+          if (/there are currently no items|no items in (?:the|your) (?:cart|bag)|your cart is empty|cart is empty|cart is currently empty|your bag is empty|bag is empty|\b0 items\b/i.test(cleaned)) return false;
           const hasQty = /qty|quantity|remove|×|x\s*\d/i.test(cleaned);
           const hasPrice = /\$\s*\d|\d+\.\d{2}/.test(cleaned);
           const title = (productTitle || "").replace(/\s+/g, " ").trim();
@@ -521,6 +539,7 @@ async function drawerHasLineItem(page: Page): Promise<boolean> {
 }
 
 export async function cartHasVisibleEvidence(page: Page): Promise<boolean> {
+  if (await cartPageLooksEmpty(page)) return false;
   if (await drawerHasLineItem(page)) return true;
   if (/\/cart|\/bag|\/basket/i.test(page.url()) || /openCartDrawer=true/i.test(page.url())) {
     return cartDomHasItems(page);
@@ -550,6 +569,7 @@ export async function addLooksLoading(page: Page): Promise<boolean> {
 }
 
 async function cartHasItems(page: Page, platform: ScanPlatform, beforeCount: number | undefined): Promise<boolean> {
+  if (await cartPageLooksEmpty(page)) return false;
   if (cartAddOk.has(page)) return true;
   const afterCount = await cartCount(page);
   if (beforeCount !== undefined && afterCount !== undefined && afterCount > beforeCount) return true;
@@ -769,7 +789,7 @@ export async function cartDomHasItems(page: Page): Promise<boolean> {
         const looksReal = (text: string) => {
           const cleaned = text.replace(/\s+/g, " ").trim();
           if (cleaned.length < 4) return false;
-          if (/your cart is empty|cart is empty|your bag is empty|bag is empty/i.test(cleaned)) return false;
+          if (/there are currently no items|no items in (?:the|your) (?:cart|bag)|your cart is empty|cart is empty|cart is currently empty|your bag is empty|bag is empty|\b0 items\b/i.test(cleaned)) return false;
           const hasQty = /qty|quantity|remove|×|x\s*\d/i.test(cleaned);
           const hasPrice = /\$\s*\d|\d+\.\d{2}/.test(cleaned);
           const leftover = cleaned.replace(/qty|quantity|remove|\$|\d|[.,]/gi, "").trim();
@@ -780,9 +800,9 @@ export async function cartDomHasItems(page: Page): Promise<boolean> {
         const onCart = /\/cart|\/bag|\/basket/i.test(location.pathname) || /openCartDrawer=true/i.test(location.search);
         if (onCart && lines.length > 0) return true;
         const cartForm = document.querySelector("form[action*='/cart'], cart-items, .cart__items, #cart");
-        if (onCart && cartForm && looksReal(cartForm.textContent ?? "") && !/cart is empty/i.test(cartForm.textContent ?? "")) return true;
+        if (onCart && cartForm && looksReal(cartForm.textContent ?? "") && !/cart is empty|no items/i.test(cartForm.textContent ?? "")) return true;
         const qtyRemove = /qty\s*:|quantity|remove/i.test(text);
-        const empty = /your cart is empty|cart is empty/i.test(text);
+        const empty = /there are currently no items|no items in (?:the|your) (?:cart|bag)|your cart is empty|cart is empty|cart is currently empty|your bag is empty|bag is empty|\b0 items\b/i.test(text);
         const hasPrice = /\$\s*\d|\d+\.\d{2}/.test(text);
         if (onCart && qtyRemove && hasPrice && !empty) return true;
         if (onCart && qtyRemove && /your cart|shopping cart|your bag/i.test(text) && /[a-z]{3,}/i.test(text) && !empty) return true;
@@ -815,7 +835,11 @@ export async function cartPageLooksRendered(page: Page): Promise<boolean> {
 
 export async function cartPageLooksEmpty(page: Page): Promise<boolean> {
   return page
-    .evaluate(() => /your cart is empty|cart is empty/i.test(document.body?.innerText ?? ""))
+    .evaluate(() =>
+      /there are currently no items|no items in (?:the|your) (?:cart|bag)|your cart is empty|cart is empty|cart is currently empty|your bag is empty|bag is empty|\b0 items\b/i.test(
+        document.body?.innerText ?? "",
+      ),
+    )
     .catch(() => false);
 }
 
@@ -840,6 +864,7 @@ export async function openCart(
       await Promise.race([navigation, visible]);
     }
     const cartJsCount = await shopifyCartItemCount(page, new URL(page.url()).origin);
+    if (await cartPageLooksEmpty(page)) throw new Error("The cart page said there are no items in the cart.");
     if (cartJsCount !== undefined && cartJsCount > 0 && (/\/cart|\/bag|\/basket/i.test(page.url()) || /openCartDrawer=true/i.test(page.url()))) return;
     if (await waitForCartEvidence(page, 4000)) return;
     const prior = options.priorCount ?? recalledCartEvidence(page);
@@ -868,6 +893,7 @@ export async function openCart(
   }
   await page.waitForLoadState("domcontentloaded", { timeout: 2000 }).catch(() => undefined);
   if (await waitForCartEvidence(page, 4000)) return;
+  if (await cartPageLooksEmpty(page)) throw new Error("The cart page said there are no items in the cart.");
   if (confirmedCount !== undefined && confirmedCount > 0 && (/\/cart|\/bag|\/basket/i.test(page.url()) || (await cartHasVisibleEvidence(page)))) return;
   const prior = options.priorCount ?? recalledCartEvidence(page) ?? (await cartCount(page));
   if (prior && prior > 0 && (await cartPageLooksRendered(page)) && !(await cartPageLooksEmpty(page))) return;

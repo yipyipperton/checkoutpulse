@@ -619,6 +619,101 @@ test("closes a marketing email popup with No thanks or Close", async () => {
   expect(report.checkoutReached).toBe(true);
 });
 
+test("passes find product when the PDP is usable before the load event", async () => {
+  const started = Date.now();
+  const report = await runQuickScan({
+    url: `${BASE}?fail=slow_pdp_load`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).toBe("passed");
+  expect(product?.durationMs ?? 99_000).toBeLessThan(8_000);
+  expect(Date.now() - started).toBeLessThan(40_000);
+  expect(report.debug?.some((entry) => /find_product verify/.test(entry))).toBe(true);
+});
+
+test("does not wait out a slow products.json before using the open product page", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/?fail=slow_catalog",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).toBe("passed");
+  expect(product?.url ?? "").toMatch(/aurora-mug/);
+  expect(report.debug?.some((entry) => /find_product ranking/.test(entry))).toBe(true);
+});
+
+test("ranks a cents-priced catalog and skips the expensive rug", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/?fail=catalog_rank",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).toBe("passed");
+  expect(product?.url ?? "").toMatch(/bath-towel/);
+  expect(product?.url ?? "").not.toMatch(/washable-rug|final-sale-towel/);
+});
+
+test("retries the next catalog candidate after a discontinued product 404", async () => {
+  const report = await runQuickScan({
+    url: "http://127.0.0.1:4173/?fail=catalog_retry",
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const product = report.viewports[0]?.steps.find((step) => step.id === "find_product");
+  expect(product?.status).toBe("passed");
+  expect(product?.url ?? "").not.toMatch(/gone-polo/);
+  expect(product?.url ?? "").toMatch(/aurora-mug|bath-towel/);
+});
+
+test("fails add to cart when the cart page says there are no items", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=empty_cart_badge`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const add = report.viewports[0]?.steps.find((step) => step.id === "add_to_cart");
+  const cart = report.viewports[0]?.steps.find((step) => step.id === "open_cart");
+  expect(add?.status).not.toBe("passed");
+  expect(cart?.status === undefined || cart.status !== "passed").toBe(true);
+  expect(report.checkoutReached).toBe(false);
+});
+
+test("closes a storage preferences panel and an Escape-resistant offer", async () => {
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const prefs = await runQuickScan({
+    url: `${BASE}?fail=storage_prefs`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  expect(prefs.issues.some((issue) => issue.check === "consent_dismissed" && /Save preferences|Reject all|Confirm my choices/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(prefs.checkoutReached).toBe(true);
+
+  await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
+  const offer = await runQuickScan({
+    url: `${BASE}?fail=escape_popup`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  const clicks = (await (await fetch("http://127.0.0.1:4173/api/consent-clicks")).json()) as { clicks: string[] };
+  expect(clicks.clicks.some((label) => /no thanks|backdrop/i.test(label))).toBe(true);
+  expect(offer.issues.some((issue) => issue.check === "consent_dismissed" && /non-consent popup/i.test(issue.message + issue.evidence.join(" ")))).toBe(true);
+  expect(offer.checkoutReached).toBe(true);
+});
+
+test("selects a variant that becomes selected after a short delay", async () => {
+  const report = await runQuickScan({
+    url: `${BASE}?fail=variant_late`,
+    allowLoopback: true,
+    viewports: ["desktop"],
+  });
+  expect(report.viewports[0]?.steps.find((step) => step.id === "select_variant")?.status).toBe("passed");
+  expect(report.checkoutReached).toBe(true);
+});
+
 test("prefers reject after opening a manage-cookies path", async () => {
   await fetch("http://127.0.0.1:4173/api/consent-reset", { method: "POST" });
   const report = await runQuickScan({

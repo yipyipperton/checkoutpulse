@@ -199,7 +199,7 @@ export function networkIssues(
     issues.push(
       issue({
         check: "failed_request",
-        severity: "warning",
+        severity: "info",
         stepId,
         viewport,
         message: `${foreignCerts.length} certificate error(s) came from another host or subdomain.`,

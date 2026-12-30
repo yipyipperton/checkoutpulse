@@ -57,9 +57,13 @@ export async function confirmShopifyCartJs(page: Page, platform: ScanPlatform): 
   return platform;
 }
 
-async function readJson(url: string, allowLoopback: boolean): Promise<unknown | undefined> {
+async function readJson(url: string, allowLoopback: boolean, timeoutMs = 2500): Promise<unknown | undefined> {
   try {
-    const res = await fetchPublic(url, { headers: { "user-agent": SCAN_USER_AGENT, accept: "application/json" } }, { allowLoopback });
+    const res = await fetchPublic(
+      url,
+      { headers: { "user-agent": SCAN_USER_AGENT, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) },
+      { allowLoopback },
+    );
     if (!res.ok) return undefined;
     return await res.json();
   } catch {
@@ -72,7 +76,11 @@ export async function listShopifyProductUrls(
   allowLoopback = false,
   excludeHandle?: string,
 ): Promise<string[]> {
-  const catalog = (await readJson(new URL("/products.json?limit=50", current.origin).toString(), allowLoopback)) as
+  const catalogUrl = new URL("/products.json", current.origin);
+  catalogUrl.searchParams.set("limit", "250");
+  const fail = current.searchParams.get("fail");
+  if (fail) catalogUrl.searchParams.set("fail", fail);
+  const catalog = (await readJson(catalogUrl.toString(), allowLoopback, 2500)) as
     | { products?: ShopifyProduct[] }
     | undefined;
   const products = (catalog?.products ?? []).filter((product) => product.handle && product.handle !== excludeHandle);
@@ -139,13 +147,13 @@ export async function listProductCandidates(
   platform: ScanPlatform,
   allowLoopback = false,
 ): Promise<string[]> {
+  if (platform === "fixture" || platform === "shopify") {
+    const urls = await listShopifyProductUrls(current, allowLoopback);
+    if (urls.length > 0) return urls;
+  }
   if (platform === "fixture") {
     const first = await findProductUrl(page, current, platform, allowLoopback);
     return first ? [first] : [];
-  }
-  if (platform === "shopify") {
-    const urls = await listShopifyProductUrls(current, allowLoopback);
-    if (urls.length > 0) return urls;
   }
   const first = await findProductUrl(page, current, platform, allowLoopback);
   if (platform !== "shopify") {

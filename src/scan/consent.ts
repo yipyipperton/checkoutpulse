@@ -74,6 +74,33 @@ const CONSENT_DISMISS = `(() => {
     state.__cpConsentDismissals.push(label);
     if (typeof state.__cpRecordConsent === "function") state.__cpRecordConsent(label);
   };
+  const hidden = (container) => {
+    if (!container || !container.isConnected) return true;
+    if (container.hidden) return true;
+    const style = container.ownerDocument && container.ownerDocument.defaultView ? container.ownerDocument.defaultView.getComputedStyle(container) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) return true;
+    return !containerVisible(container);
+  };
+  const finishIfHidden = (container, label) => {
+    if (!hidden(container)) {
+      state.__cpConsentPending = { label: label };
+      return "";
+    }
+    record(label);
+    state.__cpConsentDone = true;
+    state.__cpConsentPending = null;
+    return label;
+  };
+  if (state.__cpConsentPending && state.__cpConsentPending.label) {
+    const pendingNode = Array.from(document.querySelectorAll("[data-cp-consent-pending='1']"))[0];
+    if (!pendingNode || hidden(pendingNode)) {
+      const label = state.__cpConsentPending.label;
+      state.__cpConsentPending = null;
+      record(label);
+      state.__cpConsentDone = true;
+      return label;
+    }
+  }
   const dismissDoc = (doc, frameConsent) => {
     for (const container of containersIn(doc)) {
       if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
@@ -81,6 +108,30 @@ const CONSENT_DISMISS = `(() => {
       const dialogOnly = container.matches && container.matches("[role='dialog'], [aria-modal='true']");
       if (dialogOnly && !consentHint.test(marker) && !frameConsent) continue;
       if (!containerVisible(container)) continue;
+      if (container.getAttribute && container.getAttribute("data-cp-consent-tried") === "1") continue;
+      const preferencePanel = /storage preferences|cookie preferences|privacy preferences|manage preferences/i.test(marker);
+      if (preferencePanel) {
+        const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
+        const rejectBtn = buttons.find((node) => /reject all|reject optional|necessary only|confirm my choices/i.test(labelOf(node)));
+        const saveBtn = buttons.find((node) => /save preferences|save my choices|save settings|confirm my choices/i.test(labelOf(node)));
+        if (!rejectBtn && saveBtn) {
+          for (const toggle of Array.from(container.querySelectorAll("input[type='checkbox'], [role='switch']"))) {
+            const on = toggle.checked === true || toggle.getAttribute("aria-checked") === "true";
+            if (on) toggle.click();
+          }
+        }
+        const choice = rejectBtn || saveBtn;
+        if (choice) {
+          const label = labelOf(choice) || "Save preferences";
+          if (container.setAttribute) {
+            container.setAttribute("data-cp-consent-tried", "1");
+            container.setAttribute("data-cp-consent-pending", "1");
+          }
+          state.__cpConsentAttempts += 1;
+          choice.click();
+          return finishIfHidden(container, label);
+        }
+      }
       const button = pick(container, true);
       if (!button) continue;
       const label = labelOf(button) || "consent";
@@ -92,13 +143,14 @@ const CONSENT_DISMISS = `(() => {
       const identity = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "")).slice(0, 200);
       const consentContainer = consentHint.test(identity) || (container.getAttribute && container.getAttribute("data-testid") === "consent-banner") || (/cookie|consent/i.test(marker) && buttonsIn(container).some((node) => reject.test(labelOf(node)) || accept.test(labelOf(node))));
       if (close.test(label) && !consentContainer) continue;
-      if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
+      if (container.setAttribute) {
+        container.setAttribute("data-cp-consent-tried", "1");
+        container.setAttribute("data-cp-consent-pending", "1");
+      }
       state.__cpConsentAttempts += 1;
       button.click();
       const recorded = close.test(label) && !consentContainer ? "popup:" + label : label;
-      record(recorded);
-      state.__cpConsentDone = true;
-      return recorded;
+      return finishIfHidden(container, recorded);
     }
     if (frameConsent) {
       const buttons = Array.from(doc.querySelectorAll("button, [role='button'], a")).filter((node) => visible(node));
@@ -125,7 +177,7 @@ const CONSENT_DISMISS = `(() => {
   const popup = (() => {
     const dialogs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], [class*='popup' i], [class*='modal' i], [id*='popup' i], [class*='overlay' i], [class*='klaviyo' i], [id*='klaviyo' i], [class*='privy' i], [id*='privy' i], [class*='justuno' i], [class*='attentive' i], [id*='attentive' i], [class*='omnisend' i], [id*='omnisend' i], form[action*='email' i]"));
     for (const container of dialogs) {
-      if (container.getAttribute && container.getAttribute("data-cp-consent-dismissed") === "1") continue;
+      if (container.getAttribute && (container.getAttribute("data-cp-consent-dismissed") === "1" || container.getAttribute("data-cp-consent-tried") === "1")) continue;
       const marker = ((container.id || "") + " " + (container.className || "") + " " + ((container.getAttribute && container.getAttribute("aria-label")) || "") + " " + (container.textContent || "")).slice(0, 400);
       const emailField = container.querySelector && container.querySelector("input[type='email'], input[name*='email' i]");
       const marketing = /newsletter|signup|sign up|% off|email|klaviyo|privy|justuno|attentive|omnisend|subscribe/i.test(marker) || Boolean(emailField);
@@ -134,23 +186,31 @@ const CONSENT_DISMISS = `(() => {
       if (/cart|bag|basket/i.test(marker) && !/explore this product|newsletter|signup|sign up/i.test(marker)) continue;
       const buttons = buttonsIn(container).filter((node) => visible(node) && !node.disabled);
       const button = buttons.find((node) => popupDismiss.test(labelOf(node))) || buttons.find((node) => close.test(labelOf(node)) || closeAria.test(node.getAttribute("aria-label") || ""));
-      if (!button) {
-        if (marketing && containerVisible(container)) {
-          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-          const label = "popup:Escape";
-          if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
-          state.__cpConsentAttempts += 1;
-          record(label);
-          return label;
-        }
-        continue;
+      if (!button && !marketing) continue;
+      if (container.setAttribute) {
+        container.setAttribute("data-cp-consent-tried", "1");
+        container.setAttribute("data-cp-consent-pending", "1");
       }
-      const label = "popup:" + (labelOf(button) || button.getAttribute("aria-label") || "Dismiss");
-      if (container.setAttribute) container.setAttribute("data-cp-consent-dismissed", "1");
       state.__cpConsentAttempts += 1;
-      button.click();
-      record(label);
-      return label;
+      if (button) {
+        const label = "popup:" + (labelOf(button) || button.getAttribute("aria-label") || "Dismiss");
+        button.click();
+        const closed = finishIfHidden(container, label);
+        if (closed) return closed;
+      } else if (marketing && containerVisible(container)) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      }
+      if (!hidden(container)) {
+        const fallback = buttons.find((node) => popupDismiss.test(labelOf(node))) || buttons.find((node) => close.test(labelOf(node)) || closeAria.test(node.getAttribute("aria-label") || ""));
+        if (fallback && fallback !== button) fallback.click();
+      }
+      if (!hidden(container)) {
+        const backdrop = container.parentElement && /overlay|backdrop|modal/i.test(container.parentElement.className || "") ? container.parentElement : document.querySelector("[class*='overlay' i], [class*='backdrop' i]");
+        if (backdrop && backdrop !== container) backdrop.click();
+        else container.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
+      const label = button ? "popup:" + (labelOf(button) || button.getAttribute("aria-label") || "Dismiss") : "popup:Escape";
+      return finishIfHidden(container, label);
     }
     return "";
   })();
@@ -289,8 +349,25 @@ export async function dismissConsent(page: Page): Promise<string | undefined> {
   return withDismissalLock(page, async () => {
     if (page.isClosed()) return undefined;
     if ((scanDismissals.get(page) ?? 0) >= 8) return undefined;
-    const label = String((await page.mainFrame().evaluate(CONSENT_DISMISS).catch(() => "")) || "");
+    let label = String((await page.mainFrame().evaluate(CONSENT_DISMISS).catch(() => "")) || "");
+    if (!label) {
+      const pending = await page.mainFrame().evaluate(() => Boolean((window as unknown as { __cpConsentPending?: unknown }).__cpConsentPending)).catch(() => false);
+      if (pending) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        label = String((await page.mainFrame().evaluate(CONSENT_DISMISS).catch(() => "")) || "");
+      }
+    }
     if (!label) return undefined;
+    const stillOpen = await page
+      .evaluate(() => {
+        const pending = document.querySelector("[data-cp-consent-pending='1']");
+        if (!pending) return false;
+        const rect = pending.getBoundingClientRect();
+        const style = getComputedStyle(pending);
+        return rect.width >= 2 && rect.height >= 2 && style.display !== "none" && style.visibility !== "hidden";
+      })
+      .catch(() => false);
+    if (stillOpen) return undefined;
     rememberDismissal(page, label);
     return label;
   });

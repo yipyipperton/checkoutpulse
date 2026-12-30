@@ -12,7 +12,7 @@ import { checkRateLimit, resetRateLimits } from "../../src/scan/ratelimit.js";
 import { overallScanStatus, scanOutcomeNote, shapeScanReport } from "../../src/scan/runner.js";
 import type { QuickScanReport, ScanIssue } from "../../src/scan/types.js";
 import { ROBOTS_CART_STOP_MESSAGE, SCAN_PLATFORM_LIMIT_MS, SCAN_SLOT_WAIT_MS, SCAN_TOTAL_BUDGET_MS } from "../../src/scan/ua.js";
-import { rankShopifyProducts } from "../../src/scan/products.js";
+import { parseShopifyPrice, rankShopifyProducts } from "../../src/scan/products.js";
 import { isScannerInjectedError } from "../../src/scan/consent.js";
 import { parseRobots, pathAllowed } from "../../src/safety/robots.js";
 
@@ -64,6 +64,24 @@ describe("product selection", () => {
     expect(ranked.map((item) => item.handle).sort()).toEqual(["bath-towel", "pillowcase"]);
     expect(["bath-towel", "pillowcase"]).toContain(ranked[0]?.handle);
   });
+
+  it("parses Shopify variant prices in dollars, strings, and cents", () => {
+    expect(parseShopifyPrice("48.00")).toBe(48);
+    expect(parseShopifyPrice("$48.00")).toBe(48);
+    expect(parseShopifyPrice(48)).toBe(48);
+    expect(parseShopifyPrice("56175")).toBe(561.75);
+    expect(parseShopifyPrice(56175)).toBe(561.75);
+  });
+
+  it("caps ranking near $150 and skips final-sale items when alternatives exist", () => {
+    const ranked = rankShopifyProducts([
+      { title: "Washable Rug", handle: "washable-rug", product_type: "Rug", variants: [{ id: 9, available: true, price: "56175", compare_at_price: "120.00", requires_shipping: true }] },
+      { title: "Final Sale Towel", handle: "final-sale-towel", product_type: "Towel", tags: ["final sale"], variants: [{ id: 8, available: true, price: "40.00", requires_shipping: true }] },
+      { title: "Bath Towel", handle: "bath-towel", product_type: "Towel", variants: [{ id: 7, available: true, price: "48.00", requires_shipping: true }] },
+    ]);
+    expect(ranked.map((item) => item.handle)).toEqual(["bath-towel"]);
+    expect(ranked[0]?.price).toBe(48);
+  });
 });
 
 describe("scan robots handling", () => {
@@ -111,7 +129,7 @@ describe("third-party noise and step outcomes", () => {
       6000,
       "www.kotn.com",
     );
-    expect(foreignCert.some((issue) => issue.check === "failed_request" && issue.severity === "warning")).toBe(true);
+    expect(foreignCert.some((issue) => issue.check === "failed_request" && issue.severity === "info")).toBe(true);
     expect(foreignCert.some((issue) => issue.severity === "error")).toBe(false);
     const pixel = networkIssues(
       "open_store",

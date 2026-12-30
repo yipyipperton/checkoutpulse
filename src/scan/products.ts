@@ -1,7 +1,8 @@
 export interface ShopifyVariant {
   id?: number;
   available?: boolean;
-  price?: string;
+  price?: string | number;
+  compare_at_price?: string | number | null;
   requires_shipping?: boolean;
   title?: string;
   option1?: string;
@@ -39,8 +40,23 @@ const SUBSCRIPTION = /subscription|subscribe|selling[\s-]?plan|recurring/i;
 const ACCESSORY = /accessor|sample|swatch|add-?on|sticker|care kit|gift wrap|shipping protection/i;
 const BUNDLE = /\bbundle\b|\bkit\b|\bset\b|gift[\s-]?card|subscription|sample|swatch/i;
 const FEATURED = /best[\s-]?seller|featured|popular/i;
+const FINAL_SALE = /final[\s-]?sale|last[\s-]?call/i;
 const MIN_CHECKOUT_PRICE = 20;
 const MAX_CHECKOUT_PRICE = 150;
+
+export function parseShopifyPrice(value: string | number | undefined): number {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    return value >= 1000 ? value / 100 : value;
+  }
+  const raw = String(value ?? "").trim();
+  if (!raw) return 0;
+  const cleaned = raw.replace(/[^0-9.]/g, "");
+  const amount = Number(cleaned);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  if (!cleaned.includes(".") && amount >= 1000) return amount / 100;
+  return amount;
+}
 
 function tagsOf(product: ShopifyProduct): string {
   if (Array.isArray(product.tags)) return product.tags.join(" ");
@@ -64,16 +80,20 @@ function shopifyCandidate(product: ShopifyProduct): RankedShopifyProduct | undef
   const variant = (product.variants ?? []).find((item) => {
     if (!item.id || item.available !== true) return false;
     if (item.requires_shipping === false) return false;
-    const price = Number(item.price ?? "0");
-    return Number.isFinite(price) && price > 0;
+    const price = parseShopifyPrice(item.price);
+    return price > 0;
   });
   if (!variant?.id) return undefined;
   return {
     handle: product.handle,
     variantId: variant.id,
     title: product.title ?? product.handle,
-    price: Number(variant.price ?? "0"),
+    price: parseShopifyPrice(variant.price),
   };
+}
+
+function isFinalSale(product: ShopifyProduct): boolean {
+  return FINAL_SALE.test(`${product.title ?? ""} ${product.handle ?? ""} ${product.product_type ?? ""} ${tagsOf(product)}`);
 }
 
 function median(values: number[]): number {
@@ -84,12 +104,21 @@ function median(values: number[]): number {
 }
 
 export function rankShopifyProducts(products: ShopifyProduct[]): RankedShopifyProduct[] {
-  const candidates = products.map(shopifyCandidate).filter((item): item is RankedShopifyProduct => Boolean(item));
-  const inRange = candidates.filter((item) => item.price >= MIN_CHECKOUT_PRICE && item.price <= MAX_CHECKOUT_PRICE);
-  const pool = inRange.length > 0 ? inRange : candidates.filter((item) => item.price >= MIN_CHECKOUT_PRICE);
-  const usable = pool.length > 0 ? pool : candidates;
-  const mid = median(usable.map((item) => item.price));
-  return [...usable].sort((a, b) => Math.abs(a.price - mid) - Math.abs(b.price - mid) || a.price - b.price);
+  const candidates = products
+    .map((product) => {
+      const ranked = shopifyCandidate(product);
+      return ranked ? { ...ranked, finalSale: isFinalSale(product) } : undefined;
+    })
+    .filter((item): item is RankedShopifyProduct & { finalSale: boolean } => Boolean(item));
+  const ordinary = candidates.filter((item) => !item.finalSale);
+  const preferred = ordinary.length > 0 ? ordinary : candidates;
+  const inRange = preferred.filter((item) => item.price >= MIN_CHECKOUT_PRICE && item.price <= MAX_CHECKOUT_PRICE);
+  const cheaper = preferred.filter((item) => item.price > 0 && item.price <= MAX_CHECKOUT_PRICE);
+  const pool = inRange.length > 0 ? inRange : cheaper.length > 0 ? cheaper : preferred;
+  const mid = median(pool.map((item) => item.price));
+  return [...pool]
+    .sort((a, b) => Math.abs(a.price - mid) - Math.abs(b.price - mid) || a.price - b.price)
+    .map(({ finalSale: _finalSale, ...item }) => item);
 }
 
 export function pickShopifyProduct(products: ShopifyProduct[]): { handle: string; variantId: number; title: string } | undefined {

@@ -211,7 +211,61 @@ export async function handleFixture(
     return;
   }
 
-  if (url.pathname === "/products/gone-robe" && method === "GET") {
+  if (url.pathname === "/products.json" && method === "GET") {
+    const fail = failQuery(url);
+    if (/\bslow_catalog\b/.test(fail)) {
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+    }
+    if (/\bcatalog_rank\b/.test(fail)) {
+      json(
+        res,
+        200,
+        {
+          products: [
+            { title: "Washable Rug", handle: "washable-rug", product_type: "Rug", variants: [{ id: 91, available: true, price: "56175", compare_at_price: "199.00", requires_shipping: true }] },
+            { title: "Final Sale Towel", handle: "final-sale-towel", product_type: "Towel", tags: ["final sale"], variants: [{ id: 92, available: true, price: "40.00", requires_shipping: true }] },
+            { title: "Bath Towel", handle: "bath-towel", product_type: "Towel", variants: [{ id: 93, available: true, price: "48.00", requires_shipping: true }] },
+          ],
+        },
+        sid,
+      );
+      return;
+    }
+    if (/\bcatalog_retry\b/.test(fail)) {
+      json(
+        res,
+        200,
+        {
+          products: [
+            { title: "Discontinued Polo", handle: "gone-polo", product_type: "Shirt", variants: [{ id: 81, available: true, price: "36.00", requires_shipping: true }] },
+            { title: "Aurora Ceramic Mug", handle: "aurora-mug", product_type: "Drinkware", variants: [{ id: 82, available: true, price: "28.00", requires_shipping: true }] },
+            { title: "Bath Towel", handle: "bath-towel", product_type: "Towel", variants: [{ id: 83, available: true, price: "48.00", requires_shipping: true }] },
+          ],
+        },
+        sid,
+      );
+      return;
+    }
+    if (/\bslow_catalog\b/.test(fail)) {
+      json(
+        res,
+        200,
+        { products: [{ title: "Aurora Ceramic Mug", handle: "aurora-mug", product_type: "Drinkware", variants: [{ id: 82, available: true, price: "28.00", requires_shipping: true }] }] },
+        sid,
+      );
+      return;
+    }
+    send(res, 404, "Not found", "text/plain; charset=utf-8", sid);
+    return;
+  }
+
+  if (url.pathname === "/slow-load.js" && method === "GET") {
+    await new Promise((resolve) => setTimeout(resolve, 8000));
+    send(res, 200, "window.__slowLoad = true;", "text/javascript; charset=utf-8", sid);
+    return;
+  }
+
+  if ((url.pathname === "/products/gone-robe" || url.pathname === "/products/gone-polo") && method === "GET") {
     send(
       res,
       404,
@@ -228,6 +282,13 @@ export async function handleFixture(
       return;
     }
     send(res, 200, productPage(failQuery(url)), "text/html; charset=utf-8", sid);
+    return;
+  }
+
+  if ((url.pathname === "/products/bath-towel" || url.pathname === "/products/washable-rug" || url.pathname === "/products/final-sale-towel") && method === "GET") {
+    const title = url.pathname.endsWith("washable-rug") ? "Washable Rug" : url.pathname.endsWith("final-sale-towel") ? "Final Sale Towel" : "Bath Towel";
+    const price = url.pathname.endsWith("washable-rug") ? "$561.75" : url.pathname.endsWith("final-sale-towel") ? "$40.00" : "$48.00";
+    send(res, 200, productPage(failQuery(url)).replace("Aurora Ceramic Mug", title).replace("$28.00", price), "text/html; charset=utf-8", sid);
     return;
   }
 
@@ -256,7 +317,7 @@ export async function handleFixture(
       json(res, 404, { error: "not found" }, sid);
       return;
     }
-    const hideCount = /\bcart_dawn\b|\bcart_custom\b|\bcart_qty_late\b|\bcart_drawer\b/.test(failQuery(url));
+    const hideCount = /\bcart_dawn\b|\bcart_custom\b|\bcart_qty_late\b|\bcart_drawer\b|\bempty_cart_badge\b/.test(failQuery(url));
     json(
       res,
       200,
@@ -311,6 +372,10 @@ export async function handleFixture(
   if (url.pathname === "/api/cart" && method === "POST") {
     if (modes.has("broken_add_to_cart")) {
       json(res, 500, { ok: false, error: "Cart service unavailable" }, sid);
+      return;
+    }
+    if (/\bempty_cart_badge\b/.test(failQuery(url))) {
+      json(res, 200, { ok: true, cart: cartPayload(session) }, sid);
       return;
     }
     const body = JSON.parse((await readBody(req)) || "{}") as { variant?: string; qty?: number };
